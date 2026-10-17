@@ -1,7 +1,7 @@
 import jwt from 'jsonwebtoken';
 
-const ACCESS_EXPIRES = process.env.ACCESS_TOKEN_EXPIRES ?? '15m';
-const REFRESH_EXPIRES = process.env.REFRESH_TOKEN_EXPIRES ?? '7d';
+const ACCESS_EXPIRES = process.env.ACCESS_TOKEN_EXPIRES ?? '90d';
+const REFRESH_EXPIRES = process.env.REFRESH_TOKEN_EXPIRES ?? '90d';
 function getSecret(name: string, developmentFallback: string) {
   const value = process.env[name];
   if (process.env.NODE_ENV === 'production' && (!value || value.length < 32)) {

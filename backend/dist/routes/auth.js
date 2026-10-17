@@ -17,7 +17,7 @@ import { hashPassword, verifyPassword } from '../utils/password.js';
 import { verifyGoogleIdToken } from '../utils/googleAuth.js';
 const router = Router();
 const REFRESH_COOKIE = 'restaurantos_refresh';
-const REFRESH_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
+const REFRESH_MAX_AGE = 90 * 24 * 60 * 60 * 1000; // 90 days (3 months)
 function refreshCookieOptions() {
     const production = process.env.NODE_ENV === 'production';
     return `Path=/; Max-Age=${Math.floor(REFRESH_MAX_AGE / 1000)}; HttpOnly; SameSite=${production ? 'None' : 'Lax'}${production ? '; Secure' : ''}`;
@@ -47,7 +47,7 @@ function sanitizeUser(user) {
     return sanitized;
 }
 async function persistRefreshToken(userId, token) {
-    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
+    const expiresAt = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000); // 90 days (3 months)
     const rt = new RefreshToken({ token: hashRefreshToken(token), user: userId, expiresAt });
     await rt.save();
 }
@@ -105,7 +105,18 @@ router.post('/login', validateBody(loginSchema), async (req, res) => {
             }
         }
     }
-    const payload = { id: user._id, role: user.role, email: user.email, tokenVersion: user.tokenVersion, restaurantId: user.restaurantId, branchId: user.branchId };
+    const payload = {
+        id: user._id,
+        role: user.role,
+        email: user.email,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        phone: user.phone,
+        avatar: user.avatar,
+        tokenVersion: user.tokenVersion,
+        restaurantId: user.restaurantId,
+        branchId: user.branchId,
+    };
     const accessToken = signAccessToken(payload);
     const refreshToken = signRefreshToken({ id: user._id, jti: crypto.randomUUID() });
     await persistRefreshToken(user._id, refreshToken);
@@ -137,7 +148,18 @@ router.post('/register', validateBody(registerSchema), async (req, res) => {
         restaurantId: tenant.restaurantId,
         branchId: tenant.branchId,
     });
-    const payload = { id: newUser._id, role: newUser.role, email: newUser.email, tokenVersion: newUser.tokenVersion, restaurantId: newUser.restaurantId, branchId: newUser.branchId };
+    const payload = {
+        id: newUser._id,
+        role: newUser.role,
+        email: newUser.email,
+        firstName: newUser.firstName,
+        lastName: newUser.lastName,
+        phone: newUser.phone,
+        avatar: newUser.avatar,
+        tokenVersion: newUser.tokenVersion,
+        restaurantId: newUser.restaurantId,
+        branchId: newUser.branchId,
+    };
     const accessToken = signAccessToken(payload);
     const refreshToken = signRefreshToken({ id: newUser._id, jti: crypto.randomUUID() });
     await persistRefreshToken(newUser._id, refreshToken);
@@ -209,6 +231,10 @@ router.post('/google', validateBody(googleAuthSchema), async (req, res) => {
         id: user._id,
         role: user.role,
         email: user.email,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        phone: user.phone,
+        avatar: user.avatar,
         tokenVersion: user.tokenVersion,
         restaurantId: user.restaurantId,
         branchId: user.branchId,
@@ -271,7 +297,18 @@ router.post('/refresh', validateBody(z.object({ refreshToken: z.string().min(1).
         const newRefreshToken = signRefreshToken({ id: user._id, jti: crypto.randomUUID() });
         await persistRefreshToken(user._id, newRefreshToken);
         setRefreshCookie(res, newRefreshToken);
-        const accessToken = signAccessToken({ id: user._id, role: user.role, email: user.email, tokenVersion: user.tokenVersion, restaurantId: user.restaurantId, branchId: user.branchId });
+        const accessToken = signAccessToken({
+            id: user._id,
+            role: user.role,
+            email: user.email,
+            firstName: user.firstName,
+            lastName: user.lastName,
+            phone: user.phone,
+            avatar: user.avatar,
+            tokenVersion: user.tokenVersion,
+            restaurantId: user.restaurantId,
+            branchId: user.branchId,
+        });
         await recordAudit({ actor: String(user._id), action: 'auth.refresh', resourceType: 'Session', resourceId: String(stored._id), ip: req.ip, userAgent: req.get('user-agent') });
         return res.json(success({ token: accessToken }, 'Token refreshed'));
     }

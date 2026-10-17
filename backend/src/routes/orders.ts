@@ -175,29 +175,7 @@ router.post('/', optionalAuth, validateBody(orderCreateSchema), async (req, res)
   }
 
   if (!user) {
-    user = await userRepo.findByEmail('guest@yogirestaurant.com');
-  }
-
-  if (!user) {
-    try {
-      user = await userRepo.create({
-        firstName: 'Guest',
-        lastName: 'Customer',
-        email: 'guest@yogirestaurant.com',
-        phone: '+91 99999 99999',
-        role: 'customer',
-        restaurantId: tenant.restaurantId,
-        branchId: tenant.branchId,
-        status: 'active',
-        tokenVersion: 1,
-      } as any);
-    } catch {
-      user = await userRepo.findByEmail('guest@yogirestaurant.com');
-    }
-  }
-
-  if (!user) {
-    return res.status(500).json(failure('Failed to process guest user account'));
+    return res.status(401).json(failure('Authentication required. Please sign in with Google to confirm and place your order.'));
   }
 
   let resolvedTableId = undefined;

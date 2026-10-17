@@ -45,8 +45,17 @@ function normalizeUser(user: (Partial<User> & { _id?: string }) | null | undefin
 
 const supportedRoles: UserRole[] = ['customer', 'cashier', 'chef', 'manager', 'owner', 'platformAdmin'];
 const storedToken = localStorage.getItem('restaurantos-token');
+const storedUserRaw = localStorage.getItem('restaurantos-user');
+let parsedStoredUser: User | null = null;
+if (storedUserRaw) {
+  try {
+    parsedStoredUser = normalizeUser(JSON.parse(storedUserRaw));
+  } catch {
+    parsedStoredUser = null;
+  }
+}
 const storedPayload = storedToken ? readTokenPayload(storedToken) : null;
-const normalizedStoredUser = normalizeUser(storedPayload as (Partial<User> & { _id?: string }) | null);
+const normalizedStoredUser = parsedStoredUser || normalizeUser(storedPayload as (Partial<User> & { _id?: string }) | null);
 const hasValidStoredSession = Boolean(
   storedToken &&
     normalizedStoredUser?.id &&
@@ -72,6 +81,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     set({ isLoading: true, error: null });
     try {
       localStorage.removeItem('restaurantos-token');
+      localStorage.removeItem('restaurantos-user');
       if (!credentials.email || !credentials.password) {
         throw new Error('Please enter email and password');
       }
@@ -85,6 +95,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       }
 
       localStorage.setItem('restaurantos-token', token);
+      localStorage.setItem('restaurantos-user', JSON.stringify(normalizedUser));
 
       // Lock tenant context only for fixed outlet staff (cashier, chef, manager)
       if (['cashier', 'chef', 'manager'].includes(normalizedUser.role)) {
@@ -124,6 +135,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     set({ isLoading: true, error: null });
     try {
       localStorage.removeItem('restaurantos-token');
+      localStorage.removeItem('restaurantos-user');
       if (!data.firstName || !data.lastName || !data.email || !data.password || !data.confirmPassword) {
         throw new Error('Please fill in all required fields');
       }
@@ -143,6 +155,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       }
 
       localStorage.setItem('restaurantos-token', token);
+      localStorage.setItem('restaurantos-user', JSON.stringify(normalizedUser));
 
       set({
         user: normalizedUser,
@@ -168,6 +181,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     set({ isLoading: true, error: null });
     try {
       localStorage.removeItem('restaurantos-token');
+      localStorage.removeItem('restaurantos-user');
       if (!credential) {
         throw new Error('Google credential token is missing');
       }
@@ -181,6 +195,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       }
 
       localStorage.setItem('restaurantos-token', token);
+      localStorage.setItem('restaurantos-user', JSON.stringify(normalizedUser));
 
       // Lock tenant context for staff (non-customer) roles
       if (normalizedUser.role !== 'customer') {
@@ -220,6 +235,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   logout: () => {
     void authApi.logout().catch(() => undefined);
     localStorage.removeItem('restaurantos-token');
+    localStorage.removeItem('restaurantos-user');
     socketService.disconnect();
     set({
       user: null,
@@ -236,6 +252,11 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   setUser: (user: User) => {
     const normalizedUser = normalizeUser(user as (Partial<User> & { _id?: string }) | null);
+    if (normalizedUser) {
+      localStorage.setItem('restaurantos-user', JSON.stringify(normalizedUser));
+    } else {
+      localStorage.removeItem('restaurantos-user');
+    }
     set({ user: normalizedUser, isAuthenticated: !!normalizedUser });
   },
 
