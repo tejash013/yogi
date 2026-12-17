@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { FoodCard, CategoryCard } from '@/components/customer';
 import { ROUTES } from '@/constants';
 import { categoriesApi, menuApi } from '@/api';
-import { useOrderSyncStore } from '@/store';
+import { useOrderSyncStore } from '@/store/orderSyncStore';
 import type { MenuItem, Category } from '@/types';
 
 const normalizeMenuItem = (item: any): MenuItem => ({
@@ -80,16 +80,24 @@ export default function CustomerHome() {
     void loadData();
   }, [syncVersion]);
 
-  const popularItems = menuItems.filter((item) => item.isPopular);
-  const recommendedItems = menuItems.filter((item) => item.isRecommended);
-  const bestSellers = [...menuItems].sort((a, b) => b.rating - a.rating).slice(0, 4);
-  const newArrivals = [...menuItems].sort(
-    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-  ).slice(0, 4);
+  const popularItems = useMemo(() => menuItems.filter((item) => item.isPopular), [menuItems]);
+  const recommendedItems = useMemo(() => menuItems.filter((item) => item.isRecommended), [menuItems]);
+  const bestSellers = useMemo(
+    () => [...menuItems].sort((a, b) => b.rating - a.rating).slice(0, 4),
+    [menuItems]
+  );
+  const newArrivals = useMemo(
+    () =>
+      [...menuItems]
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        .slice(0, 4),
+    [menuItems]
+  );
 
-  const filteredItems = selectedCategory
-    ? menuItems.filter((item) => item.categoryId === selectedCategory)
-    : [];
+  const filteredItems = useMemo(
+    () => (selectedCategory ? menuItems.filter((item) => item.categoryId === selectedCategory) : []),
+    [menuItems, selectedCategory]
+  );
 
   const scrollCategory = (direction: 'left' | 'right') => {
     if (categoryScrollRef.current) {
@@ -189,8 +197,8 @@ export default function CustomerHome() {
           </Link>
         </div>
         <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {popularItems.map((item) => (
-            <FoodCard key={item.id} item={item} />
+          {popularItems.map((item, idx) => (
+            <FoodCard key={item.id} item={item} priority={idx < 4} />
           ))}
         </div>
       </section>

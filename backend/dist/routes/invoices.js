@@ -9,10 +9,6 @@ import { permissions } from '../auth/permissions.js';
 import { recordAudit } from '../utils/audit.js';
 import { tenantFilter } from '../utils/tenant.js';
 const router = Router();
-function paginate(items, page, limit) {
-    const start = (page - 1) * limit;
-    return paginated(items.slice(start, start + limit), items.length, page, limit);
-}
 function isCustomer(req) {
     return req.user.role === 'customer';
 }
@@ -28,13 +24,16 @@ router.get('/', authenticate, requirePermission(permissions.invoicesRead), valid
         const orderIds = await Order.find({ user: req.user.id, ...tenantFilter(req) }).distinct('_id').exec();
         filter.order = { $in: orderIds };
     }
-    const invoices = await Invoice.find(filter)
-        .populate('order', 'status paymentStatus total')
-        .sort({ issuedAt: -1 })
-        .skip((page - 1) * limit)
-        .limit(limit)
-        .exec();
-    return res.json(paginate(invoices, page, limit));
+    const [invoices, total] = await Promise.all([
+        Invoice.find(filter)
+            .populate('order', 'status paymentStatus total')
+            .sort({ issuedAt: -1 })
+            .skip((page - 1) * limit)
+            .limit(limit)
+            .exec(),
+        Invoice.countDocuments(filter).exec(),
+    ]);
+    return res.json(paginated(invoices, total, page, limit));
 });
 router.get('/:id', authenticate, requirePermission(permissions.invoicesRead), validateParams(idParamSchema), async (req, res) => {
     const invoice = await Invoice.findOne({ _id: req.params.id, ...tenantFilter(req) })

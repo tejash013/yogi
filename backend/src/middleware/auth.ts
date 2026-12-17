@@ -4,7 +4,6 @@ import { userRepo } from '../repos/index.js';
 import Restaurant from '../models/Restaurant.js';
 import Branch from '../models/Branch.js';
 import { hasPermission, isSupportedRole, Permission } from '../auth/permissions.js';
-import { tenantIdsFromRequest } from '../utils/tenant.js';
 
 export interface AuthRequest extends Express.Request {
   user?: any;
@@ -51,7 +50,7 @@ export const authenticate: RequestHandler = async (req: any, _res, next) => {
       branchId: String(user.branchId),
     };
     return next();
-  } catch (err) {
+  } catch {
     return resStatusUnauthorized(next);
   }
 };

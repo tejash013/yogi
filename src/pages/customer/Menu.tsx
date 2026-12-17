@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { FoodCard, LoadingSkeleton } from '@/components/customer';
 import { categoriesApi, menuApi } from '@/api';
-import { useCartStore, useOrderSyncStore, useTenantStore } from '@/store';
+import { useCartStore } from '@/store/cartStore';
+import { useOrderSyncStore } from '@/store/orderSyncStore';
+import { useTenantStore } from '@/store/tenantStore';
 import type { MenuItem, Category } from '@/types';
 
 const FAVORITES_STORAGE_KEY = 'yogi_favorites';
@@ -94,16 +96,18 @@ export default function Menu() {
 
   const qrInitializedRef = useRef(false);
   useEffect(() => {
-    // If arriving with explicit QR code params, sync tenant and table state once on entry
+    // If arriving with explicit QR code params that differ from active store state, sync tenant once
     if (!qrInitializedRef.current && qBranchId) {
       qrInitializedRef.current = true;
-      void setTenant(qRestId || currentRestaurant?._id || '', qBranchId);
+      if (qBranchId !== branchId || (qRestId && qRestId !== currentRestaurant?._id)) {
+        void setTenant(qRestId || currentRestaurant?._id || '', qBranchId, { skipReload: true });
+      }
     }
     if (qTable) {
       const parsed = Number.parseInt(String(qTable).replace(/\D/g, ''), 10);
       setTableContext({ tableId: qTable, tableNumber: Number.isFinite(parsed) ? parsed : undefined });
     }
-  }, [qBranchId, qRestId, qTable, setTenant, setTableContext]);
+  }, [qBranchId, qRestId, qTable, branchId, currentRestaurant?._id, setTenant, setTableContext]);
 
   const activeBranchId = branchId || currentBranch?._id || qBranchId || localStorage.getItem('restaurantos-branch-id');
   const activeRestaurantId = currentRestaurant?._id || qRestId || localStorage.getItem('restaurantos-restaurant-id');
@@ -137,87 +141,91 @@ export default function Menu() {
     void loadData();
   }, [syncVersion, branchId, activeBranchId, activeRestaurantId, isOutletPaused]);
 
-  let filtered = isOutletPaused ? [] : [...menuItems];
+  const filtered = useMemo(() => {
+    if (isOutletPaused) return [];
+    let list = [...menuItems];
 
-  // Strictly filter menu by current active branch & restaurant
-  if (!isOutletPaused && (activeBranchId || activeRestaurantId)) {
-    const scopedItems = filtered.filter((item: any) => {
-      const bId = item.branchId || item.branch?._id || item.branch;
-      const rId = item.restaurantId || item.restaurant?._id || item.restaurant;
-      const bList = Array.isArray(item.branches) ? item.branches.map((b: any) => String(b._id || b)) : null;
+    // Strictly filter menu by current active branch & restaurant
+    if (activeBranchId || activeRestaurantId) {
+      list = list.filter((item: any) => {
+        const bId = item.branchId || item.branch?._id || item.branch;
+        const rId = item.restaurantId || item.restaurant?._id || item.restaurant;
+        const bList = Array.isArray(item.branches) ? item.branches.map((b: any) => String(b._id || b)) : null;
 
-      let matchesBranch = true;
-      if (bList && bList.length > 0) {
-        matchesBranch = activeBranchId ? bList.includes(String(activeBranchId)) : true;
-      } else if (bId && activeBranchId) {
-        matchesBranch = String(bId) === String(activeBranchId);
-      }
+        let matchesBranch = true;
+        if (bList && bList.length > 0) {
+          matchesBranch = activeBranchId ? bList.includes(String(activeBranchId)) : true;
+        } else if (bId && activeBranchId) {
+          matchesBranch = String(bId) === String(activeBranchId);
+        }
 
-      let matchesRestaurant = true;
-      if (rId && activeRestaurantId) {
-        matchesRestaurant = String(rId) === String(activeRestaurantId);
-      }
+        let matchesRestaurant = true;
+        if (rId && activeRestaurantId) {
+          matchesRestaurant = String(rId) === String(activeRestaurantId);
+        }
 
-      return matchesBranch && matchesRestaurant;
-    });
+        return matchesBranch && matchesRestaurant;
+      });
+    }
 
-    filtered = scopedItems;
-  }
+    if (search) {
+      const q = search.toLowerCase();
+      list = list.filter(
+        (item) =>
+          item.name.toLowerCase().includes(q) ||
+          item.description.toLowerCase().includes(q) ||
+          item.tags.some((t) => t.toLowerCase().includes(q))
+      );
+    }
+
+    if (selectedCategory !== 'all') {
+      const targetCat = categories.find(
+        (c) => c.id === selectedCategory || c.name.toLowerCase() === selectedCategory.toLowerCase()
+      );
+      const targetId = targetCat ? targetCat.id : selectedCategory;
+      const targetName = targetCat ? targetCat.name.toLowerCase() : selectedCategory.toLowerCase();
+
+      list = list.filter((item) => {
+        const itemCatId = String(item.categoryId || '');
+        const itemCatName = String(item.categoryName || '').toLowerCase();
+        return itemCatId === targetId || itemCatName === targetName || itemCatId.toLowerCase() === targetName;
+      });
+    }
+
+    switch (sortBy) {
+      case 'price-asc':
+      case 'price-low':
+        list.sort((a, b) => (a.discountPrice || a.price) - (b.discountPrice || b.price));
+        break;
+      case 'price-desc':
+      case 'price-high':
+        list.sort((a, b) => (b.discountPrice || b.price) - (a.discountPrice || a.price));
+        break;
+      case 'rating':
+        list.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
+        break;
+      case 'popular':
+        list.sort((a, b) => (b.isPopular ? 1 : 0) - (a.isPopular ? 1 : 0));
+        break;
+      default:
+        break;
+    }
+
+    return list;
+  }, [isOutletPaused, menuItems, activeBranchId, activeRestaurantId, search, selectedCategory, categories, sortBy]);
 
   // Filter categories strictly to active items or current restaurant
-  const activeCategoryIds = new Set(filtered.map((item) => String(item.categoryId)));
-  const visibleCategories = categories.filter((cat) => {
-    if (activeCategoryIds.has(String(cat.id))) return true;
-    const cRestId = (cat as any).restaurantId;
-    const cBranchId = (cat as any).branchId;
-    if (cRestId && activeRestaurantId && String(cRestId) !== String(activeRestaurantId)) return false;
-    if (cBranchId && activeBranchId && String(cBranchId) !== String(activeBranchId)) return false;
-    return activeCategoryIds.has(String(cat.id)) || (!cRestId && !cBranchId);
-  });
-
-  if (search) {
-    const q = search.toLowerCase();
-    filtered = filtered.filter(
-      (item) =>
-        item.name.toLowerCase().includes(q) ||
-        item.description.toLowerCase().includes(q) ||
-        item.tags.some((t) => t.toLowerCase().includes(q))
-    );
-  }
-
-  if (selectedCategory !== 'all') {
-    const targetCat = categories.find(
-      (c) => c.id === selectedCategory || c.name.toLowerCase() === selectedCategory.toLowerCase()
-    );
-    const targetId = targetCat ? targetCat.id : selectedCategory;
-    const targetName = targetCat ? targetCat.name.toLowerCase() : selectedCategory.toLowerCase();
-
-    filtered = filtered.filter((item) => {
-      const itemCatId = String(item.categoryId || '');
-      const itemCatName = String(item.categoryName || '').toLowerCase();
-      return itemCatId === targetId || itemCatName === targetName || itemCatId.toLowerCase() === targetName;
+  const visibleCategories = useMemo(() => {
+    const activeCategoryIds = new Set(filtered.map((item) => String(item.categoryId)));
+    return categories.filter((cat) => {
+      if (activeCategoryIds.has(String(cat.id))) return true;
+      const cRestId = (cat as any).restaurantId;
+      const cBranchId = (cat as any).branchId;
+      if (cRestId && activeRestaurantId && String(cRestId) !== String(activeRestaurantId)) return false;
+      if (cBranchId && activeBranchId && String(cBranchId) !== String(activeBranchId)) return false;
+      return activeCategoryIds.has(String(cat.id)) || (!cRestId && !cBranchId);
     });
-  }
-
-
-  switch (sortBy) {
-    case 'price-asc':
-    case 'price-low':
-      filtered.sort((a, b) => (a.discountPrice || a.price) - (b.discountPrice || b.price));
-      break;
-    case 'price-desc':
-    case 'price-high':
-      filtered.sort((a, b) => (b.discountPrice || b.price) - (a.discountPrice || a.price));
-      break;
-    case 'rating':
-      filtered.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
-      break;
-    case 'popular':
-      filtered.sort((a, b) => (b.isPopular ? 1 : 0) - (a.isPopular ? 1 : 0));
-      break;
-    default:
-      break;
-  }
+  }, [categories, filtered, activeRestaurantId, activeBranchId]);
 
   // Group filtered items by category with category mentioned first
   const categoryGroups = useMemo(() => {
@@ -290,24 +298,31 @@ export default function Menu() {
   useEffect(() => {
     if (categoryGroups.length === 0) return;
 
-    const handleScroll = () => {
-      const scrollPos = window.scrollY + 220;
-      for (let i = categoryGroups.length - 1; i >= 0; i--) {
-        const group = categoryGroups[i];
-        const el = document.getElementById(`category-section-${group.id}`);
-        if (el && el.offsetTop <= scrollPos) {
-          setActiveSectionId(group.id);
-          return;
-        }
-      }
-      if (categoryGroups[0]) {
-        setActiveSectionId(categoryGroups[0].id);
-      }
-    };
+    setActiveSectionId((prev) =>
+      categoryGroups.some((g) => g.id === prev) ? prev : categoryGroups[0].id
+    );
 
-    window.addEventListener('scroll', handleScroll, { passive: true });
-    handleScroll();
-    return () => window.removeEventListener('scroll', handleScroll);
+    if (typeof IntersectionObserver === 'undefined') return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((entry) => entry.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (visible.length > 0) {
+          const sectionId = visible[0].target.id.replace('category-section-', '');
+          if (sectionId) setActiveSectionId(sectionId);
+        }
+      },
+      { rootMargin: '-20% 0px -65% 0px', threshold: 0 }
+    );
+
+    categoryGroups.forEach((group) => {
+      const el = document.getElementById(`category-section-${group.id}`);
+      if (el) observer.observe(el);
+    });
+
+    return () => observer.disconnect();
   }, [categoryGroups]);
 
   const handleJumpToCategory = (catId: string) => {
@@ -348,19 +363,17 @@ export default function Menu() {
       }
     }
 
-    setIsLoading(true);
     setSelectedCategory(catId);
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    setTimeout(() => setIsLoading(false), 200);
   };
 
-  const toggleFavorite = (id: string) => {
+  const toggleFavorite = useCallback((id: string) => {
     setFavorites((current) => {
       const next = current.includes(id) ? current.filter((favoriteId) => favoriteId !== id) : [...current, id];
       localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(next));
       return next;
     });
-  };
+  }, []);
 
   const displayTableNumber = (() => {
     const raw = String(tableNumber ?? '').trim();
@@ -520,7 +533,7 @@ export default function Menu() {
         </div>
       ) : (
         <div className="space-y-10 sm:space-y-12">
-          {categoryGroups.map((group) => (
+          {categoryGroups.map((group, groupIdx) => (
             <section
               key={group.id}
               id={`category-section-${group.id}`}
@@ -555,10 +568,11 @@ export default function Menu() {
 
               {/* Items grid for this category */}
               <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                {group.items.map((item) => (
+                {group.items.map((item, itemIdx) => (
                   <FoodCard
                     key={item.id}
                     item={item}
+                    priority={groupIdx === 0 && itemIdx < 4}
                     isFavorite={favorites.includes(item.id)}
                     onFavoriteToggle={toggleFavorite}
                   />

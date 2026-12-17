@@ -41,4 +41,7 @@ orderSchema.virtual('tableNumber').get(function () {
     }
     return undefined;
 });
+orderSchema.index({ restaurantId: 1, branchId: 1, createdAt: -1 });
+orderSchema.index({ restaurantId: 1, branchId: 1, status: 1, createdAt: -1 });
+orderSchema.index({ restaurantId: 1, branchId: 1, user: 1, createdAt: -1 });
 export default model('Order', orderSchema);

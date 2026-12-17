@@ -54,8 +54,7 @@ app.use(cors({
             return callback(null, true);
         if (allowedOrigins.includes(origin))
             return callback(null, true);
-        // Allow any Vercel deployment if FRONTEND_URL is not strictly configured or matches vercel.app
-        if (origin.startsWith('https://') && origin.endsWith('.vercel.app')) {
+        if (process.env.ALLOW_VERCEL_PREVIEWS === 'true' && origin.startsWith('https://') && origin.endsWith('.vercel.app')) {
             return callback(null, true);
         }
         return callback(new Error('Origin is not allowed'));
@@ -111,7 +110,7 @@ app.get('/ready', async (_req, res) => {
         await checkDbConnection();
         res.json({ status: 'ready', database: 'ok' });
     }
-    catch (_error) {
+    catch {
         res.status(503).json({
             status: 'not_ready',
             message: 'Database health check failed',

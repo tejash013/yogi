@@ -11,17 +11,8 @@ import { permissions } from '../auth/permissions.js';
 import { recordAudit } from '../utils/audit.js';
 import { tenantFilter } from '../utils/tenant.js';
 const router = Router();
-function calculateDistanceKm(lat1, lon1, lat2, lon2) {
-    const R = 6371;
-    const dLat = ((lat2 - lat1) * Math.PI) / 180;
-    const dLon = ((lon2 - lon1) * Math.PI) / 180;
-    const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-        Math.cos((lat1 * Math.PI) / 180) *
-            Math.cos((lat2 * Math.PI) / 180) *
-            Math.sin(dLon / 2) *
-            Math.sin(dLon / 2);
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    return Math.round(R * c * 10) / 10;
+function escapeRegex(value) {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 function emitOrderEvent(event, order, payload) {
     try {
@@ -30,11 +21,20 @@ function emitOrderEvent(event, order, payload) {
         const tenant = `${order.restaurantId}:${order.branchId}`;
         io.to(`${tenant}:user:${ownerId}`).emit(event, payload);
         io.to(`${tenant}:staff:orders`).emit(event, payload);
-        io.emit(event, order);
-        io.emit('order:update', order);
     }
     catch {
         // Socket.IO is optional for HTTP operation.
+    }
+}
+function emitTenantTableUpdate(tenant, payload) {
+    try {
+        const io = getIO();
+        const roomPrefix = `${tenant.restaurantId}:${tenant.branchId}`;
+        io.to(`${roomPrefix}:staff:orders`).emit('table:status:update', payload);
+        io.to(`${roomPrefix}:staff:tables`).emit('table:status:update', payload);
+    }
+    catch {
+        // Socket is optional
     }
 }
 router.get('/', authenticate, requirePermission(permissions.orderRead), validateQuery(orderQuerySchema), async (req, res) => {
@@ -90,13 +90,11 @@ router.patch('/:id/status', authenticate, requirePermission(permissions.orderSta
             const nextStatus = status === 'completed' ? 'cleaning' : 'available';
             const updatedTable = await Table.findOneAndUpdate({ _id: tableId, ...tenantFilter(req) }, { status: nextStatus }, { new: true }).exec();
             if (updatedTable) {
-                try {
-                    const io = getIO();
-                    io.emit('table:status:update', { tableId: updatedTable._id, status: updatedTable.status, label: updatedTable.label });
-                }
-                catch {
-                    // Socket is optional
-                }
+                emitTenantTableUpdate(tenantFilter(req), {
+                    tableId: updatedTable._id,
+                    status: updatedTable.status,
+                    label: updatedTable.label,
+                });
             }
         }
     }
@@ -174,14 +172,8 @@ router.post('/', optionalAuth, validateBody(orderCreateSchema), async (req, res)
                 }
             }
             resolvedTableId = table._id;
-            await Table.updateOne({ _id: table._id }, { status: 'occupied' }).exec();
-            try {
-                const io = getIO();
-                io.emit('table:status:update', { tableId: table._id, status: 'occupied', label: table.label });
-            }
-            catch {
-                // Socket is optional
-            }
+            await Table.updateOne({ _id: table._id, ...tenant }, { status: 'occupied' }).exec();
+            emitTenantTableUpdate(tenant, { tableId: table._id, status: 'occupied', label: table.label });
         }
     }
     let resolvedItems = [];
@@ -194,19 +186,10 @@ router.post('/', optionalAuth, validateBody(orderCreateSchema), async (req, res)
             let menuItem = null;
             if (itemId && String(itemId).match(/^[a-fA-F0-9]{24}$/)) {
                 menuItem = await MenuItem.findOne({ _id: itemId, ...tenant }).exec();
-                if (!menuItem) {
-                    menuItem = await MenuItem.findById(itemId).exec();
-                }
             }
             if (!menuItem && (item.name || item.title)) {
-                const searchTitle = item.name || item.title;
+                const searchTitle = escapeRegex(String(item.name || item.title).trim());
                 menuItem = await MenuItem.findOne({ title: new RegExp(`^${searchTitle}$`, 'i'), ...tenant }).exec();
-                if (!menuItem) {
-                    menuItem = await MenuItem.findOne({ title: new RegExp(`^${searchTitle}$`, 'i') }).exec();
-                }
-            }
-            if (!menuItem) {
-                menuItem = await MenuItem.findOne({ isActive: true }).exec() || await MenuItem.findOne().exec();
             }
             if (!menuItem)
                 return null;
@@ -216,6 +199,9 @@ router.post('/', optionalAuth, validateBody(orderCreateSchema), async (req, res)
                 unitPrice: Number(menuItem.price ?? item.price ?? 0),
             };
         }));
+        if (items.some((item) => item === null)) {
+            return res.status(400).json(failure('One or more menu items were not found for this outlet'));
+        }
         resolvedItems = items.filter((item) => item !== null);
         subtotal = resolvedItems.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
         taxes = 0;
@@ -267,7 +253,7 @@ router.put('/:id', authenticate, requirePermission(permissions.orderCreate), asy
             const itemId = item.menuItem || item.id;
             const menuItem = String(itemId).match(/^[a-fA-F0-9]{24}$/)
                 ? await MenuItem.findOne({ _id: itemId, ...tenant }).exec()
-                : await MenuItem.findOne({ title: new RegExp(`^${item.name || ''}$`, 'i'), ...tenant }).exec();
+                : await MenuItem.findOne({ title: new RegExp(`^${escapeRegex(String(item.name || '').trim())}$`, 'i'), ...tenant }).exec();
             if (!menuItem)
                 return null;
             return {

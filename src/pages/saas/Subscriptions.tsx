@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { subscriptionsApi, tenantsApi, type RestaurantSubscription, type SubscriptionPlan } from '@/api/endpoints';
 import { Button, Card, EmptyState, Loader } from '@/components/ui';
 import { PageHeader } from '@/components/common';
@@ -49,7 +49,7 @@ export default function Subscriptions() {
   const [updating, setUpdating] = useState<string | null>(null);
   const showToast = useToastStore((state) => state.showToast);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const [subscriptionResponse, planResponse, tenantResponse] = await Promise.all([
@@ -115,11 +115,11 @@ export default function Subscriptions() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [showToast]);
 
   useEffect(() => {
     void load();
-  }, []);
+  }, [load]);
 
   const updateSubscription = async (
     item: RestaurantSubscription,

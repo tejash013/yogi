@@ -16,6 +16,10 @@ export async function connectDatabase() {
     }
     await mongoose.connect(uri, {
         dbName: process.env.MONGODB_DATABASE,
+        maxPoolSize: 10,
+        minPoolSize: 2,
+        serverSelectionTimeoutMS: 5000,
+        socketTimeoutMS: 30000,
     });
     return mongoose.connection;
 }

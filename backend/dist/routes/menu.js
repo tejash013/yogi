@@ -1,14 +1,12 @@
 import { Router } from 'express';
 import Category from '../models/Category.js';
 import MenuItem from '../models/MenuItem.js';
-import Restaurant from '../models/Restaurant.js';
-import Branch from '../models/Branch.js';
 import { paginated, success, failure } from '../utils/response.js';
 import { validateBody, validateParams, validateQuery } from '../middleware/validate.js';
 import { idParamSchema, menuCreateSchema, menuQuerySchema, menuUpdateSchema } from '../validation/schemas.js';
 import { authenticate, optionalAuth, requirePermission } from '../middleware/auth.js';
 import { permissions } from '../auth/permissions.js';
-import { tenantFilter } from '../utils/tenant.js';
+import { isOutletActive, setPublicCatalogCacheHeaders, tenantFilter } from '../utils/tenant.js';
 import { uploadImage } from '../utils/cloudinaryUpload.js';
 const router = Router();
 function exactTitleRegex(title) {
@@ -70,11 +68,7 @@ router.get('/', optionalAuth, validateQuery(menuQuerySchema), async (req, res) =
     const categoryId = String(req.query.category ?? '').trim();
     const tenant = tenantFilter(req);
     // If the restaurant or branch is restricted/paused, return 0 items for this outlet
-    const [restaurant, branch] = await Promise.all([
-        Restaurant.findById(tenant.restaurantId).select('isActive').lean().exec(),
-        Branch.findById(tenant.branchId).select('isActive').lean().exec(),
-    ]);
-    if ((restaurant && !restaurant.isActive) || (branch && !branch.isActive)) {
+    if (!(await isOutletActive(tenant.restaurantId, tenant.branchId))) {
         return res.json(paginated([], 0, page, limit));
     }
     let filter = { restaurantId: tenant.restaurantId, branchId: tenant.branchId, isActive: { $ne: false } };
@@ -87,46 +81,40 @@ router.get('/', optionalAuth, validateQuery(menuQuerySchema), async (req, res) =
     if (categoryId) {
         filter.category = categoryId;
     }
-    const total = await MenuItem.countDocuments(filter).exec();
-    const items = await MenuItem.find(filter)
-        .populate('category', 'name')
-        .skip((page - 1) * limit)
-        .limit(limit)
-        .exec();
+    const [total, items] = await Promise.all([
+        MenuItem.countDocuments(filter).exec(),
+        MenuItem.find(filter)
+            .populate('category', 'name')
+            .skip((page - 1) * limit)
+            .limit(limit)
+            .lean()
+            .exec(),
+    ]);
+    setPublicCatalogCacheHeaders(req, res);
     return res.json(paginated(items, total, page, limit));
 });
 router.get('/popular', optionalAuth, async (req, res) => {
     const tenant = tenantFilter(req);
-    const [restaurant, branch] = await Promise.all([
-        Restaurant.findById(tenant.restaurantId).select('isActive').lean().exec(),
-        Branch.findById(tenant.branchId).select('isActive').lean().exec(),
-    ]);
-    if ((restaurant && !restaurant.isActive) || (branch && !branch.isActive)) {
+    if (!(await isOutletActive(tenant.restaurantId, tenant.branchId))) {
         return res.json(success([], 'Popular menu items loaded'));
     }
-    const items = await MenuItem.find({ ...tenant, isPopular: true, isActive: true }).populate('category', 'name').exec();
+    const items = await MenuItem.find({ ...tenant, isPopular: true, isActive: true }).populate('category', 'name').lean().exec();
+    setPublicCatalogCacheHeaders(req, res);
     return res.json(success(items, 'Popular menu items loaded'));
 });
 router.get('/recommended', optionalAuth, async (req, res) => {
     const tenant = tenantFilter(req);
-    const [restaurant, branch] = await Promise.all([
-        Restaurant.findById(tenant.restaurantId).select('isActive').lean().exec(),
-        Branch.findById(tenant.branchId).select('isActive').lean().exec(),
-    ]);
-    if ((restaurant && !restaurant.isActive) || (branch && !branch.isActive)) {
+    if (!(await isOutletActive(tenant.restaurantId, tenant.branchId))) {
         return res.json(success([], 'Recommended items loaded'));
     }
-    const items = await MenuItem.find({ ...tenant, isRecommended: true, isActive: true }).populate('category', 'name').exec();
+    const items = await MenuItem.find({ ...tenant, isRecommended: true, isActive: true }).populate('category', 'name').lean().exec();
+    setPublicCatalogCacheHeaders(req, res);
     return res.json(success(items, 'Recommended items loaded'));
 });
 router.get('/search', optionalAuth, validateQuery(menuQuerySchema.pick({ q: true })), async (req, res) => {
     const q = String(req.query.q ?? '').trim();
     const tenant = tenantFilter(req);
-    const [restaurant, branch] = await Promise.all([
-        Restaurant.findById(tenant.restaurantId).select('isActive').lean().exec(),
-        Branch.findById(tenant.branchId).select('isActive').lean().exec(),
-    ]);
-    if ((restaurant && !restaurant.isActive) || (branch && !branch.isActive)) {
+    if (!(await isOutletActive(tenant.restaurantId, tenant.branchId))) {
         return res.json(paginated([], 0, 1, 10));
     }
     const items = await MenuItem.find({
@@ -138,17 +126,20 @@ router.get('/search', optionalAuth, validateQuery(menuQuerySchema.pick({ q: true
         ],
     })
         .populate('category', 'name')
+        .lean()
         .exec();
+    setPublicCatalogCacheHeaders(req, res);
     return res.json(paginated(items, items.length, 1, items.length));
 });
 router.get('/:id', optionalAuth, validateParams(idParamSchema), async (req, res) => {
-    let item = await MenuItem.findOne({ _id: req.params.id, ...tenantFilter(req) }).populate('category', 'name').exec();
+    let item = await MenuItem.findOne({ _id: req.params.id, ...tenantFilter(req) }).populate('category', 'name').lean().exec();
     if (!item) {
-        item = await MenuItem.findById(req.params.id).populate('category', 'name').exec();
+        item = await MenuItem.findById(req.params.id).populate('category', 'name').lean().exec();
     }
     if (!item) {
         return res.status(404).json(failure('Menu item not found'));
     }
+    setPublicCatalogCacheHeaders(req, res);
     return res.json(success(item, 'Menu item loaded'));
 });
 router.post('/', authenticate, requirePermission(permissions.menuCreate), validateBody(menuCreateSchema), async (req, res) => {

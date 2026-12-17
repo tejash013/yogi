@@ -42,7 +42,7 @@ export const authenticate = async (req, _res, next) => {
         };
         return next();
     }
-    catch (err) {
+    catch {
         return resStatusUnauthorized(next);
     }
 };

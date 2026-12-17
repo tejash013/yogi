@@ -312,7 +312,7 @@ router.post('/refresh', validateBody(z.object({ refreshToken: z.string().min(1).
         await recordAudit({ actor: String(user._id), action: 'auth.refresh', resourceType: 'Session', resourceId: String(stored._id), ip: req.ip, userAgent: req.get('user-agent') });
         return res.json(success({ token: accessToken }, 'Token refreshed'));
     }
-    catch (err) {
+    catch {
         return res.status(401).json(failure('Invalid refresh token'));
     }
 });
@@ -327,7 +327,11 @@ router.post('/forgot-password', validateBody(forgotSchema), async (req, res) => 
     const token = crypto.randomBytes(20).toString('hex');
     await userRepo.update(String(user._id), { resetToken: hashResetToken(token), resetTokenExpires: new Date(Date.now() + 60 * 60 * 1000) });
     try {
-        const resetLink = `${process.env.FRONTEND_URL ?? 'http://localhost:3000'}/reset-password?token=${token}&email=${encodeURIComponent(user.email)}`;
+        const primaryFrontendUrl = (process.env.FRONTEND_URL ?? 'http://localhost:5173')
+            .split(',')[0]
+            .trim()
+            .replace(/\/+$/, '');
+        const resetLink = `${primaryFrontendUrl}/reset-password?token=${token}&email=${encodeURIComponent(user.email)}`;
         await sendEmail(user.email, 'Password reset', `<p>Reset your password: <a href="${resetLink}">Reset</a></p>`);
     }
     catch (err) {

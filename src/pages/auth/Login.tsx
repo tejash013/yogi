@@ -3,7 +3,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Button, Input } from '@/components/ui';
 import { ROUTES } from '@/constants';
 import { useAuthStore } from '@/store';
-import GoogleAuthButton, { redirectByRole } from '@/components/auth/GoogleAuthButton';
+import GoogleAuthButton from '@/components/auth/GoogleAuthButton';
+import { redirectByRole } from '@/utils/authRedirect';
 
 export default function Login() {
   const navigate = useNavigate();

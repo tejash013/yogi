@@ -8,6 +8,7 @@
     "build": "tsc -p .",
     "start": "node dist/server.js",
     "cleanup:duplicate-menu": "node dist/scripts/cleanupDuplicateMenu.js",
+    "pretest": "npm run build",
     "test": "cross-env NODE_ENV=test LOG_LEVEL=silent mocha --reporter spec --exit --timeout 20000 --file test/setup.mjs \"test/**/*.test.mjs\"",
     "docker:up": "docker-compose -f ../docker-compose.yml up --build"
   },

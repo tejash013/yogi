@@ -5,19 +5,19 @@ interface OfferBannerProps {
   offer: Offer;
 }
 
-export default function OfferBanner({ offer }: OfferBannerProps) {
-  const gradientColors = [
-    'from-primary-500 to-primary-700',
-    'from-secondary-500 to-secondary-700',
-    'from-pink-500 to-rose-600',
-    'from-blue-500 to-indigo-600',
-    'from-amber-500 to-orange-600',
-  ];
+const GRADIENT_COLORS = [
+  'from-primary-500 to-primary-700',
+  'from-secondary-500 to-secondary-700',
+  'from-pink-500 to-rose-600',
+  'from-blue-500 to-indigo-600',
+  'from-amber-500 to-orange-600',
+];
 
+export default function OfferBanner({ offer }: OfferBannerProps) {
   const randomGradient = useMemo(() => {
     const hash = Array.from(offer.id)
       .reduce((acc, char) => acc + char.charCodeAt(0), 0);
-    return gradientColors[hash % gradientColors.length];
+    return GRADIENT_COLORS[hash % GRADIENT_COLORS.length];
   }, [offer.id]);
 
   return (

@@ -3,7 +3,7 @@ import Restaurant from '../models/Restaurant.js';
 import { authenticate, requirePermission } from '../middleware/auth.js';
 import { validateBody } from '../middleware/validate.js';
 import { tenantFilter } from '../utils/tenant.js';
-import { success, failure } from '../utils/response.js';
+import { success } from '../utils/response.js';
 import { permissions } from '../auth/permissions.js';
 import { z } from 'zod';
 

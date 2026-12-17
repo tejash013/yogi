@@ -142,4 +142,19 @@ describe('Order ownership controls', () => {
     assert.equal(res.status, 201);
     assert.equal(res.body.success, true);
   });
+
+  it('rejects orders referencing unknown menu items instead of substituting a fallback item', async () => {
+    const customer = await createCustomer('unknown-item');
+    const fakeMenuItemId = '507f1f77bcf86cd799439099';
+    const res = await request(app)
+      .post('/api/orders')
+      .set('Authorization', `Bearer ${customer.token}`)
+      .send({
+        userId: customer.user._id,
+        items: [{ menuItem: fakeMenuItemId, quantity: 1 }],
+      });
+
+    assert.equal(res.status, 400);
+    assert.match(res.body.message, /menu items were not found/i);
+  });
 });

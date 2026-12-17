@@ -5,17 +5,19 @@ import { validateBody, validateParams } from '../middleware/validate.js';
 import { couponValidationSchema, idParamSchema, offerCreateSchema, offerUpdateSchema } from '../validation/schemas.js';
 import { authenticate, requirePermission } from '../middleware/auth.js';
 import { permissions } from '../auth/permissions.js';
-import { tenantFilter } from '../utils/tenant.js';
+import { setPublicCatalogCacheHeaders, tenantFilter } from '../utils/tenant.js';
 
 const router = Router();
 
 router.get('/', async (req, res) => {
-  const offers = await Offer.find({ ...tenantFilter(req), offerType: 'offer', isActive: true }).sort({ validUntil: 1 }).exec();
+  const offers = await Offer.find({ ...tenantFilter(req), offerType: 'offer', isActive: true }).sort({ validUntil: 1 }).lean().exec();
+  setPublicCatalogCacheHeaders(req, res);
   return res.json(success(offers, 'Offers loaded'));
 });
 
 router.get('/coupons', async (req, res) => {
-  const coupons = await Offer.find({ ...tenantFilter(req), offerType: 'coupon', isActive: true }).sort({ validUntil: 1 }).exec();
+  const coupons = await Offer.find({ ...tenantFilter(req), offerType: 'coupon', isActive: true }).sort({ validUntil: 1 }).lean().exec();
+  setPublicCatalogCacheHeaders(req, res);
   return res.json(success(coupons, 'Coupons loaded'));
 });
 

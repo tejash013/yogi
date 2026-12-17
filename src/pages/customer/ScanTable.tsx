@@ -3,7 +3,8 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { tablesApi } from '@/api';
 import { Loader } from '@/components/ui';
 import { ROUTES } from '@/constants';
-import { useCartStore, useTenantStore } from '@/store';
+import { useCartStore } from '@/store/cartStore';
+import { useTenantStore } from '@/store/tenantStore';
 
 export default function ScanTable() {
   const { token } = useParams<{ token: string }>();
@@ -36,7 +37,12 @@ export default function ScanTable() {
           setTableContext({ tableId: table.tableId || token, tableNumber: resolvedNum });
 
           if (table.restaurantId && table.branchId) {
-            await setTenant(String(table.restaurantId), String(table.branchId));
+            await setTenant(String(table.restaurantId), String(table.branchId), {
+              skipReload: true,
+              restaurantName: table.restaurantName,
+              branchName: table.branchName,
+              isOutletActive: table.isOutletActive,
+            });
           }
 
           if (!isCancelled) {

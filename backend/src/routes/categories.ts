@@ -1,36 +1,24 @@
 import { Router } from 'express';
 import Category from '../models/Category.js';
-import Restaurant from '../models/Restaurant.js';
-import Branch from '../models/Branch.js';
 import { paginated, success, failure } from '../utils/response.js';
 import { validateBody, validateParams, validateQuery } from '../middleware/validate.js';
 import { categoryCreateSchema, categoryQuerySchema, categoryUpdateSchema, idParamSchema } from '../validation/schemas.js';
 import { authenticate, optionalAuth, requirePermission } from '../middleware/auth.js';
 import { permissions } from '../auth/permissions.js';
-import { tenantFilter } from '../utils/tenant.js';
+import { isOutletActive, setPublicCatalogCacheHeaders, tenantFilter } from '../utils/tenant.js';
 
 const router = Router();
-
-function paginate(items: any[], page: number, limit: number) {
-  const start = (page - 1) * limit;
-  return paginated(items.slice(start, start + limit), items.length, page, limit);
-}
 
 router.get('/', optionalAuth, validateQuery(categoryQuerySchema), async (req, res) => {
   const page = Number(req.query.page ?? 1);
   const limit = Number(req.query.limit ?? 20);
   const q = String(req.query.q ?? '').trim();
-  
+
   const tenant = tenantFilter(req);
 
   // If the restaurant or branch is restricted/paused, return 0 categories for this outlet
-  const [restaurant, branch] = await Promise.all([
-    Restaurant.findById(tenant.restaurantId).select('isActive').lean().exec(),
-    Branch.findById(tenant.branchId).select('isActive').lean().exec(),
-  ]);
-
-  if ((restaurant && !restaurant.isActive) || (branch && !branch.isActive)) {
-    return res.json(paginate([], page, limit));
+  if (!(await isOutletActive(tenant.restaurantId, tenant.branchId))) {
+    return res.json(paginated([], 0, page, limit));
   }
 
   let filter: any = { restaurantId: tenant.restaurantId, branchId: tenant.branchId, isActive: { $ne: false } };
@@ -39,16 +27,27 @@ router.get('/', optionalAuth, validateQuery(categoryQuerySchema), async (req, re
     filter.name = { $regex: q, $options: 'i' };
   }
 
-  const categories = await Category.find(filter).sort({ name: 1 }).exec();
-  return res.json(paginate(categories, page, limit));
+  const [total, categories] = await Promise.all([
+    Category.countDocuments(filter).exec(),
+    Category.find(filter)
+      .sort({ name: 1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean()
+      .exec(),
+  ]);
+
+  setPublicCatalogCacheHeaders(req, res);
+  return res.json(paginated(categories, total, page, limit));
 });
 
 router.get('/:id', optionalAuth, validateParams(idParamSchema), async (req, res) => {
-  const category = await Category.findOne({ _id: req.params.id, ...tenantFilter(req) }).exec();
+  const category = await Category.findOne({ _id: req.params.id, ...tenantFilter(req) }).lean().exec();
   if (!category) {
     return res.status(404).json(failure('Category not found'));
   }
 
+  setPublicCatalogCacheHeaders(req, res);
   return res.json(success(category, 'Category loaded'));
 });
 

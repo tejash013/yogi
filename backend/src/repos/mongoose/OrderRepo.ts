@@ -7,15 +7,17 @@ class OrderRepo implements IOrderRepo {
   }
 
   async findPaginated(filter: any, page = 1, limit = 10, sort: any = { createdAt: -1 }) {
-    const total = await Order.countDocuments(filter).exec();
-    const items = await Order.find(filter)
-      .populate('user', 'firstName lastName email')
-      .populate('table', 'label status')
-      .populate('items.menuItem', 'title price image')
-      .sort(sort)
-      .skip((page - 1) * limit)
-      .limit(limit)
-      .exec();
+    const [total, items] = await Promise.all([
+      Order.countDocuments(filter).exec(),
+      Order.find(filter)
+        .populate('user', 'firstName lastName email')
+        .populate('table', 'label status')
+        .populate('items.menuItem', 'title price image')
+        .sort(sort)
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .exec(),
+    ]);
 
     return { items, total };
   }

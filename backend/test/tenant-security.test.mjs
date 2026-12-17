@@ -143,4 +143,93 @@ describe('Tenant isolation', () => {
     assert.equal(res.status, 200);
     assert.equal(res.body.data.some((item) => item.title === 'Reactivated Dish'), true);
   });
+
+  it('prevents fixed-outlet staff from spoofing x-restaurant-id or x-branch-id headers', async () => {
+    const a = await tenant('Staff Lock A');
+    const b = await tenant('Staff Lock B');
+    const catB = await Category.create({ restaurantId: b.restaurant._id, branchId: b.branch._id, name: `B-Cat-${Date.now()}` });
+    await MenuItem.create({ restaurantId: b.restaurant._id, branchId: b.branch._id, category: catB._id, title: 'Branch B Private Item', price: 99 });
+
+    const manager = await User.create({
+      restaurantId: a.restaurant._id,
+      branchId: a.branch._id,
+      firstName: 'Locked',
+      lastName: 'Manager',
+      email: `locked-manager-${Date.now()}@example.com`,
+      phone: '9123456780',
+      password: 'hash',
+      role: 'manager',
+      status: 'active',
+    });
+    const managerToken = signAccessToken({
+      id: manager._id,
+      role: manager.role,
+      email: manager.email,
+      tokenVersion: manager.tokenVersion,
+      restaurantId: a.restaurant._id,
+      branchId: a.branch._id,
+    });
+
+    const res = await request(app)
+      .get('/api/menu')
+      .set('Authorization', `Bearer ${managerToken}`)
+      .set('x-restaurant-id', String(b.restaurant._id))
+      .set('x-branch-id', String(b.branch._id));
+
+    assert.equal(res.status, 200);
+    assert.equal(res.body.data.some((item) => item.title === 'Branch B Private Item'), false);
+  });
+
+  it('prevents restaurant owner from spoofing x-restaurant-id to read another restaurant orders', async () => {
+    const a = await tenant('Owner Lock A');
+    const b = await tenant('Owner Lock B');
+    const custB = await User.create({
+      restaurantId: b.restaurant._id,
+      branchId: b.branch._id,
+      firstName: 'Cust',
+      lastName: 'B',
+      email: `cust-b-${Date.now()}@example.com`,
+      phone: '9123456781',
+      password: 'hash',
+      role: 'customer',
+    });
+    const secretOrder = await Order.create({
+      restaurantId: b.restaurant._id,
+      branchId: b.branch._id,
+      user: custB._id,
+      items: [],
+      subtotal: 100,
+      taxes: 0,
+      total: 100,
+    });
+
+    const ownerA = await User.create({
+      restaurantId: a.restaurant._id,
+      branchId: a.branch._id,
+      firstName: 'Owner',
+      lastName: 'A',
+      email: `owner-a-${Date.now()}@example.com`,
+      phone: '9123456782',
+      password: 'hash',
+      role: 'owner',
+      status: 'active',
+    });
+    const ownerToken = signAccessToken({
+      id: ownerA._id,
+      role: ownerA.role,
+      email: ownerA.email,
+      tokenVersion: ownerA.tokenVersion,
+      restaurantId: a.restaurant._id,
+      branchId: a.branch._id,
+    });
+
+    const res = await request(app)
+      .get('/api/orders')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .set('x-restaurant-id', String(b.restaurant._id))
+      .set('x-branch-id', String(b.branch._id));
+
+    assert.equal(res.status, 200);
+    assert.equal(res.body.data.some((o) => String(o._id) === String(secretOrder._id)), false);
+  });
 });

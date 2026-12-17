@@ -40,8 +40,8 @@ export const authApi = {
   forgotPassword: (email: string) =>
     apiClient.post<ApiResponse<null>>('/api/auth/forgot-password', { email }),
 
-  resetPassword: (token: string, password: string) =>
-    apiClient.post<ApiResponse<null>>('/api/auth/reset-password', { token, password }),
+  resetPassword: (email: string, token: string, password: string) =>
+    apiClient.post<ApiResponse<null>>('/api/auth/reset-password', { email, token, password }),
 
   verifyOtp: (email: string, otp: string) =>
     apiClient.post<ApiResponse<null>>('/api/auth/verify-otp', { email, otp }),
@@ -289,7 +289,7 @@ export const tablesApi = {
   revokeQrToken: (id: string) =>
     apiClient.delete<ApiResponse<null>>(`/api/tables/${id}/qr-token`),
   resolveQrToken: (token: string) =>
-    apiClient.get<ApiResponse<{ restaurantId: string; branchId: string; tableId: string; label: string; status: string }>>(`/api/tables/qr/${token}`),
+    apiClient.get<ApiResponse<{ restaurantId: string; branchId: string; tableId: string; label: string; status: string; restaurantName?: string; branchName?: string; isOutletActive?: boolean }>>(`/api/tables/qr/${token}`),
 };
 
 // Employees API

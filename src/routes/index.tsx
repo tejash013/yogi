@@ -3,7 +3,8 @@ import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { ROUTES } from '@/constants';
 
 import ProtectedRoute from '@/components/common/ProtectedRoute';
-import { useAuthStore } from '@/store';
+import RootRedirect from '@/components/common/RootRedirect';
+import NotFoundPage from '@/pages/errors/NotFound';
 
 const RELOAD_KEY = 'yogi_route_chunk_reload';
 
@@ -45,6 +46,7 @@ const WelcomeScreen = safeLazy(() => import('@/pages/WelcomeScreen'));
 const Login = safeLazy(() => import('@/pages/auth/Login'));
 const Register = safeLazy(() => import('@/pages/auth/Register'));
 const ForgotPassword = safeLazy(() => import('@/pages/auth/ForgotPassword'));
+const ResetPassword = safeLazy(() => import('@/pages/auth/ResetPassword'));
 const CustomerHome = safeLazy(() => import('@/pages/customer/Home'));
 const Menu = safeLazy(() => import('@/pages/customer/Menu'));
 const FoodDetails = safeLazy(() => import('@/pages/customer/FoodDetails'));
@@ -141,7 +143,13 @@ const router = createBrowserRouter([
       { path: 'login', element: <Login /> },
       { path: 'register', element: <Register /> },
       { path: 'forgot-password', element: <ForgotPassword /> },
+      { path: 'reset-password', element: <ResetPassword /> },
     ],
+  },
+  {
+    path: '/reset-password',
+    element: <AuthLayout />,
+    children: [{ index: true, element: <ResetPassword /> }],
   },
 
   // Table QR Scan routes
@@ -288,42 +296,5 @@ const router = createBrowserRouter([
     element: <NotFoundPage />,
   },
 ]);
-
-function NotFoundPage() {
-  return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-neutral-50 px-4 dark:bg-neutral-900">
-      <div className="text-center">
-        <h1 className="text-8xl font-bold text-primary-500">404</h1>
-        <h2 className="mt-4 text-2xl font-semibold text-neutral-900 dark:text-white">
-          Page Not Found
-        </h2>
-        <p className="mt-2 text-neutral-500">
-          The page you're looking for doesn't exist.
-        </p>
-        <div className="mt-8">
-          <a
-            href={ROUTES.DEFAULT}
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-primary-500 px-6 py-3 text-base font-medium text-white transition-all duration-200 hover:bg-primary-600 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2"
-          >
-            Go Home
-          </a>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function RootRedirect() {
-  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
-  const role = useAuthStore((state) => state.user?.role);
-  if (!isAuthenticated) return <Navigate to={ROUTES.CUSTOMER.HOME} replace />;
-  if (role === 'platformAdmin') return <Navigate to={ROUTES.PLATFORM_ADMIN.DASHBOARD} replace />;
-  if (role === 'owner') return <Navigate to={ROUTES.OWNER.DASHBOARD} replace />;
-  if (role === 'manager') return <Navigate to={ROUTES.ADMIN.DASHBOARD} replace />;
-  if (role === 'cashier') return <Navigate to={ROUTES.CASHIER.DASHBOARD} replace />;
-  if (role === 'chef') return <Navigate to={ROUTES.KITCHEN.DASHBOARD} replace />;
-  if (role === 'customer') return <Navigate to={ROUTES.CUSTOMER.HOME} replace />;
-  return <Navigate to={ROUTES.CUSTOMER.HOME} replace />;
-}
 
 export default router;

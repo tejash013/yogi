@@ -4,7 +4,9 @@ import { Navbar, Footer } from '@/components/common';
 import type { NavItem } from '@/components/common/Navbar';
 import { BottomNav } from '@/components/customer';
 import { ROUTES } from '@/constants';
-import { useAuthStore, useCartStore, useTenantStore } from '@/store';
+import { useAuthStore } from '@/store/authStore';
+import { useCartStore } from '@/store/cartStore';
+import { useTenantStore } from '@/store/tenantStore';
 
 
 export default function CustomerLayout() {

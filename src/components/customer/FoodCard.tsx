@@ -1,18 +1,20 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui';
 import { ROUTES } from '@/constants';
 import type { MenuItem } from '@/types';
-import { useAuthStore } from '@/store';
+import { useAuthStore } from '@/store/authStore';
+import { optimizeImageUrl } from '@/utils';
 import QuickOrderModal from './QuickOrderModal';
 
 interface FoodCardProps {
   item: MenuItem;
   onFavoriteToggle?: (id: string) => void;
   isFavorite?: boolean;
+  priority?: boolean;
 }
 
-export default function FoodCard({ item, onFavoriteToggle, isFavorite }: FoodCardProps) {
+function FoodCard({ item, onFavoriteToggle, isFavorite, priority = false }: FoodCardProps) {
   const [imgError, setImgError] = useState(false);
   const [showOrderModal, setShowOrderModal] = useState(false);
   const user = useAuthStore((s) => s.user);
@@ -49,9 +51,10 @@ export default function FoodCard({ item, onFavoriteToggle, isFavorite }: FoodCar
         <div className="relative h-44 w-full overflow-hidden bg-gradient-to-br from-neutral-100 to-neutral-200 dark:from-neutral-800 dark:to-neutral-900">
           {!imgError ? (
             <img
-              src={item.image}
+              src={optimizeImageUrl(item.image, 600)}
               alt={item.name}
-              loading="lazy"
+              loading={priority ? 'eager' : 'lazy'}
+              fetchPriority={priority ? 'high' : 'auto'}
               decoding="async"
               className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
               onError={() => setImgError(true)}
@@ -153,13 +156,17 @@ export default function FoodCard({ item, onFavoriteToggle, isFavorite }: FoodCar
         </Button>
       </div>
 
-      <QuickOrderModal
-        item={item}
-        isOpen={showOrderModal}
-        onClose={() => setShowOrderModal(false)}
-      />
+      {showOrderModal && (
+        <QuickOrderModal
+          item={item}
+          isOpen={showOrderModal}
+          onClose={() => setShowOrderModal(false)}
+        />
+      )}
     </div>
   );
 }
+
+export default memo(FoodCard);
 
 

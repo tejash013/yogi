@@ -30,5 +30,8 @@ const menuItemSchema = new Schema(
 );
 
 menuItemSchema.index({ restaurantId: 1, branchId: 1, title: 1 });
+menuItemSchema.index({ restaurantId: 1, branchId: 1, isActive: 1, category: 1 });
+menuItemSchema.index({ restaurantId: 1, branchId: 1, isActive: 1, isPopular: 1 });
+menuItemSchema.index({ restaurantId: 1, branchId: 1, isActive: 1, isRecommended: 1 });
 
 export default model('MenuItem', menuItemSchema);

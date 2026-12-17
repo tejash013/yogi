@@ -18,8 +18,9 @@ function emitTableEvent(event: string, table: any) {
   try {
     const io = getIO();
     const tenant = `${table.restaurantId}:${table.branchId}`;
-    io.to(`${tenant}:staff:tables`).emit(event, { tableId: table._id, status: table.status, label: table.label });
-    io.emit(event, { tableId: table._id, status: table.status, label: table.label });
+    const payload = { tableId: table._id, status: table.status, label: table.label };
+    io.to(`${tenant}:staff:tables`).emit(event, payload);
+    io.to(`${tenant}:staff:orders`).emit(event, payload);
   } catch {
     // Socket.IO is optional for HTTP operations
   }

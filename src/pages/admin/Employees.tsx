@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Button, Card, CardContent, Table, Badge, Search } from '@/components/ui';
 import { PageHeader, TenantSelector } from '@/components/common';
 import { employeesApi } from '@/api';
@@ -45,7 +45,7 @@ export default function Employees() {
     salary: '0',
   });
 
-  const fetchEmployees = async () => {
+  const fetchEmployees = useCallback(async () => {
     setIsLoading(true);
     setError('');
 
@@ -62,11 +62,11 @@ export default function Employees() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [search]);
 
   useEffect(() => {
     void fetchEmployees();
-  }, [search, branchId]);
+  }, [fetchEmployees, branchId]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

@@ -1,23 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate, type NavigateFunction } from 'react-router-dom';
-import { ROUTES } from '@/constants';
+import { useNavigate } from 'react-router-dom';
 import { useAuthStore, useThemeStore } from '@/store';
-
-export function redirectByRole(navigate: NavigateFunction, role?: string) {
-  if (role === 'platformAdmin') {
-    navigate(ROUTES.WORKSPACE);
-  } else if (role === 'owner') {
-    navigate(ROUTES.OWNER.DASHBOARD);
-  } else if (role === 'manager') {
-    navigate(ROUTES.ADMIN.DASHBOARD);
-  } else if (role === 'chef') {
-    navigate(ROUTES.KITCHEN.DASHBOARD);
-  } else if (role === 'cashier') {
-    navigate(ROUTES.CASHIER.DASHBOARD);
-  } else {
-    navigate(ROUTES.CUSTOMER.HOME);
-  }
-}
+import { redirectByRole } from '@/utils/authRedirect';
 
 interface GoogleAuthButtonProps {
   mode?: 'signin' | 'signup';

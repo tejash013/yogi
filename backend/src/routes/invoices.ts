@@ -11,11 +11,6 @@ import { tenantFilter } from '../utils/tenant.js';
 
 const router = Router();
 
-function paginate(items: any[], page: number, limit: number) {
-  const start = (page - 1) * limit;
-  return paginated(items.slice(start, start + limit), items.length, page, limit);
-}
-
 function isCustomer(req: any) {
   return req.user.role === 'customer';
 }
@@ -34,14 +29,17 @@ router.get('/', authenticate, requirePermission(permissions.invoicesRead), valid
     filter.order = { $in: orderIds };
   }
 
-  const invoices = await Invoice.find(filter)
-    .populate('order', 'status paymentStatus total')
-    .sort({ issuedAt: -1 })
-    .skip((page - 1) * limit)
-    .limit(limit)
-    .exec();
+  const [invoices, total] = await Promise.all([
+    Invoice.find(filter)
+      .populate('order', 'status paymentStatus total')
+      .sort({ issuedAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .exec(),
+    Invoice.countDocuments(filter).exec(),
+  ]);
 
-  return res.json(paginate(invoices, page, limit));
+  return res.json(paginated(invoices, total, page, limit));
 });
 
 router.get('/:id', authenticate, requirePermission(permissions.invoicesRead), validateParams(idParamSchema), async (req, res) => {

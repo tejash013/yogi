@@ -9,7 +9,7 @@ import { signAccessToken } from '../dist/utils/jwt.js';
 describe('Restaurant and Branch CRUD & Address Setup', () => {
   let adminToken;
   let ownerToken;
-  let otherOwnerToken;
+  let _otherOwnerToken;
   let managerToken;
   let customerToken;
   let testRestaurant;
@@ -105,7 +105,7 @@ describe('Restaurant and Branch CRUD & Address Setup', () => {
       password: 'hashed',
       role: 'owner',
     });
-    otherOwnerToken = signAccessToken({ id: otherOwnerUser._id, role: otherOwnerUser.role, email: otherOwnerUser.email, tokenVersion: 0, restaurantId: otherRestaurant._id });
+    _otherOwnerToken = signAccessToken({ id: otherOwnerUser._id, role: otherOwnerUser.role, email: otherOwnerUser.email, tokenVersion: 0, restaurantId: otherRestaurant._id });
 
     const managerUser = await User.create({
       restaurantId: testRestaurant._id,

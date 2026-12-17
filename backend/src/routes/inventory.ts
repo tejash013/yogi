@@ -9,11 +9,6 @@ import { tenantFilter } from '../utils/tenant.js';
 
 const router = Router();
 
-function paginate(items: any[], page: number, limit: number) {
-  const start = (page - 1) * limit;
-  return paginated(items.slice(start, start + limit), items.length, page, limit);
-}
-
 router.get('/', authenticate, requirePermission(permissions.inventoryRead), validateQuery(paginationQuerySchema), async (req, res) => {
   const page = Number(req.query.page ?? 1);
   const limit = Number(req.query.limit ?? 10);
@@ -28,13 +23,16 @@ router.get('/', authenticate, requirePermission(permissions.inventoryRead), vali
     ];
   }
 
-  const items = await Inventory.find(filter)
-    .sort({ name: 1 })
-    .skip((page - 1) * limit)
-    .limit(limit)
-    .exec();
+  const [items, total] = await Promise.all([
+    Inventory.find(filter)
+      .sort({ name: 1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .exec(),
+    Inventory.countDocuments(filter).exec(),
+  ]);
 
-  return res.json(paginate(items, page, limit));
+  return res.json(paginated(items, total, page, limit));
 });
 
 router.get('/:id', authenticate, requirePermission(permissions.inventoryRead), validateParams(idParamSchema), async (req, res) => {

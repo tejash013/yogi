@@ -2,7 +2,6 @@ import { create } from 'zustand';
 import { authApi } from '@/api/endpoints';
 import { useOrderSyncStore } from '@/store/orderSyncStore';
 import { useTenantStore, DEFAULT_RESTAURANT_ID, DEFAULT_BRANCH_ID } from '@/store/tenantStore';
-import { socketService } from '@/services/socket';
 import { getApiErrorMessage } from '@/api/errors';
 import type { User, UserRole, LoginCredentials, RegisterData } from '@/types';
 
@@ -236,7 +235,9 @@ export const useAuthStore = create<AuthState>((set) => ({
     void authApi.logout().catch(() => undefined);
     localStorage.removeItem('restaurantos-token');
     localStorage.removeItem('restaurantos-user');
-    socketService.disconnect();
+    void import('@/services/socket')
+      .then((m) => m.socketService.disconnect())
+      .catch(() => undefined);
     set({
       user: null,
       token: null,

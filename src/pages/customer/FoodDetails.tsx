@@ -4,7 +4,7 @@ import { Badge, Button, Card } from '@/components/ui';
 import { QuantitySelector, Rating, FoodCard } from '@/components/customer';
 import { ROUTES } from '@/constants';
 import { menuApi, reviewsApi } from '@/api';
-import { useCartStore } from '@/store';
+import { useCartStore } from '@/store/cartStore';
 import type { MenuItem, CartItem, MenuReview } from '@/types';
 
 const FAVORITES_STORAGE_KEY = 'yogi_favorites';
@@ -65,19 +65,23 @@ export default function FoodDetails() {
     const loadItem = async () => {
       setIsLoading(true);
       try {
-        const [itemRes, list] = await Promise.all([
-          menuApi.getById(String(id ?? '')).catch(() => ({ data: { data: null } })),
-          menuApi.getAllItems().catch(() => []),
-        ]);
-
+        const itemRes = await menuApi.getById(String(id ?? '')).catch(() => ({ data: { data: null } }));
         const itemData = itemRes?.data?.data ?? null;
-        const normalizedItems = list.map(normalizeMenuItem);
 
         if (itemData) {
           const currentItem = normalizeMenuItem(itemData);
-          setMenuItems([currentItem, ...normalizedItems.filter((entry) => entry.id !== currentItem.id)]);
+          const relatedRes = currentItem.categoryId
+            ? await menuApi
+                .getAll({ category: currentItem.categoryId, limit: 6 } as any)
+                .catch(() => ({ data: { data: [] } }))
+            : null;
+          const relatedRaw = Array.isArray(relatedRes?.data?.data) ? relatedRes.data.data : [];
+          const normalizedRelated = relatedRaw
+            .map(normalizeMenuItem)
+            .filter((entry) => entry.id !== currentItem.id);
+          setMenuItems([currentItem, ...normalizedRelated]);
         } else {
-          setMenuItems(normalizedItems);
+          setMenuItems([]);
         }
       } catch {
         setMenuItems([]);

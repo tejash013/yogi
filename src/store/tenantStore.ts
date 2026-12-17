@@ -6,6 +6,13 @@ import type { Branch, Restaurant } from '@/types';
 export const DEFAULT_RESTAURANT_ID = '000000000000000000000001';
 export const DEFAULT_BRANCH_ID = '000000000000000000000002';
 
+interface SetTenantOptions {
+  skipReload?: boolean;
+  restaurantName?: string;
+  branchName?: string;
+  isOutletActive?: boolean;
+}
+
 interface TenantState {
   restaurantId: string;
   branchId: string;
@@ -28,15 +35,19 @@ interface TenantState {
   isBranchInDeliveryRange: (branch?: Branch | null) => boolean;
 
   setModalOpen: (open: boolean) => void;
-  setTenant: (restaurantId: string, branchId: string) => Promise<void>;
+  setTenant: (restaurantId: string, branchId: string, options?: SetTenantOptions) => Promise<void>;
   switchRestaurant: (restaurantId: string) => Promise<void>;
   switchBranch: (branchId: string) => Promise<void> | void;
-  loadTenants: () => Promise<void>;
+  loadTenants: (force?: boolean) => Promise<void>;
   requestUserLocation: () => Promise<void>;
   setManualLocation: () => void;
   setOnlyNearby: (enabled: boolean) => void;
   setMaxRadiusKm: (radius: number) => void;
 }
+
+const TENANT_CACHE_TTL_MS = 60_000;
+let inFlightTenantLoad: Promise<void> | null = null;
+let lastTenantLoadedAt = 0;
 
 const initialRestaurantId =
   localStorage.getItem('restaurantos-restaurant-id') || DEFAULT_RESTAURANT_ID;
@@ -84,13 +95,21 @@ export const useTenantStore = create<TenantState>((set, get) => ({
 
   setModalOpen: (open: boolean) => set({ isModalOpen: open }),
 
-  loadTenants: async () => {
-    set({ isLoading: true });
-    try {
-      const [rRes, bRes] = await Promise.all([
-        tenantsApi.getRestaurants({ includeInactive: true }).catch(() => ({ data: { data: [] } })),
-        tenantsApi.getAllBranches({ includeInactive: true }).catch(() => ({ data: { data: [] } })),
-      ]);
+  loadTenants: async (force: boolean = false) => {
+    if (!force && lastTenantLoadedAt > 0 && Date.now() - lastTenantLoadedAt < TENANT_CACHE_TTL_MS && get().availableRestaurants.length > 0) {
+      return;
+    }
+    if (inFlightTenantLoad) {
+      return inFlightTenantLoad;
+    }
+
+    inFlightTenantLoad = (async () => {
+      set({ isLoading: true });
+      try {
+        const [rRes, bRes] = await Promise.all([
+          tenantsApi.getRestaurants({ includeInactive: true }).catch(() => ({ data: { data: [] } })),
+          tenantsApi.getAllBranches({ includeInactive: true }).catch(() => ({ data: { data: [] } })),
+        ]);
 
       const restaurants: Restaurant[] = Array.isArray(rRes?.data?.data)
         ? rRes.data.data
@@ -171,21 +190,27 @@ export const useTenantStore = create<TenantState>((set, get) => ({
 
       const availableRestList: Restaurant[] = restaurants.length > 0 ? restaurants : (targetRest ? [targetRest] : []);
 
-      set({
-        restaurantId: restId,
-        branchId: brId,
-        currentRestaurant: targetRest,
-        currentBranch: targetBranch,
-        availableRestaurants: availableRestList,
-        availableBranches: activeRestBranches.length > 0 ? activeRestBranches : allBranches,
-        allBranches: allBranches.length > 0 ? allBranches : (targetBranch ? [targetBranch] : []),
-        nearestBranch: allBranches[0] || targetBranch || null,
-        isViewOnlyBranch: false,
-        isLoading: false,
-      });
-    } catch {
-      set({ isLoading: false });
-    }
+        lastTenantLoadedAt = Date.now();
+        set({
+          restaurantId: restId,
+          branchId: brId,
+          currentRestaurant: targetRest,
+          currentBranch: targetBranch,
+          availableRestaurants: availableRestList,
+          availableBranches: activeRestBranches.length > 0 ? activeRestBranches : allBranches,
+          allBranches: allBranches.length > 0 ? allBranches : (targetBranch ? [targetBranch] : []),
+          nearestBranch: allBranches[0] || targetBranch || null,
+          isViewOnlyBranch: false,
+          isLoading: false,
+        });
+      } catch {
+        set({ isLoading: false });
+      } finally {
+        inFlightTenantLoad = null;
+      }
+    })();
+
+    return inFlightTenantLoad;
   },
 
   switchRestaurant: async (restaurantId: string) => {
@@ -326,16 +351,67 @@ export const useTenantStore = create<TenantState>((set, get) => ({
     );
   },
 
-  setTenant: async (restaurantId: string, branchId: string) => {
-    localStorage.setItem('restaurantos-restaurant-id', restaurantId);
+  setTenant: async (restaurantId: string, branchId: string, options?: SetTenantOptions) => {
+    const state = get();
+    const effectiveRestId = restaurantId || state.restaurantId || DEFAULT_RESTAURANT_ID;
+    const isAlreadyActive = state.restaurantId === effectiveRestId && state.branchId === branchId;
+
+    localStorage.setItem('restaurantos-restaurant-id', effectiveRestId);
     localStorage.setItem('restaurantos-branch-id', branchId);
-    set({ restaurantId, branchId });
-    await get().loadTenants();
+
+    if (options?.skipReload) {
+      const matchedRest =
+        state.availableRestaurants.find((r) => r._id === effectiveRestId) ||
+        (options.restaurantName
+          ? {
+              _id: effectiveRestId,
+              name: options.restaurantName,
+              slug: 'qr-restaurant',
+              isActive: options.isOutletActive ?? true,
+            }
+          : state.currentRestaurant);
+
+      const matchedBranch =
+        state.allBranches.find((b) => b._id === branchId) ||
+        (options.branchName
+          ? {
+              _id: branchId,
+              restaurantId: effectiveRestId,
+              name: options.branchName,
+              slug: 'qr-branch',
+              isActive: options.isOutletActive ?? true,
+            }
+          : state.currentBranch);
+
+      set({
+        restaurantId: effectiveRestId,
+        branchId,
+        currentRestaurant: matchedRest,
+        currentBranch: matchedBranch,
+      });
+
+      if (!isAlreadyActive) {
+        useOrderSyncStore.getState().notifyResourceChange({
+          type: 'update',
+          resource: 'tenant',
+          at: new Date().toISOString(),
+        });
+        window.dispatchEvent(new CustomEvent('restaurantos:tenant:change', { detail: { restaurantId: effectiveRestId, branchId } }));
+      }
+      return;
+    }
+
+    if (isAlreadyActive && state.availableRestaurants.length > 0 && state.currentBranch?._id === branchId) {
+      return;
+    }
+
+    set({ restaurantId: effectiveRestId, branchId });
+    await get().loadTenants(true);
     useOrderSyncStore.getState().notifyResourceChange({
       type: 'update',
       resource: 'tenant',
       at: new Date().toISOString(),
     });
-    window.dispatchEvent(new CustomEvent('restaurantos:tenant:change', { detail: { restaurantId, branchId } }));
+    window.dispatchEvent(new CustomEvent('restaurantos:tenant:change', { detail: { restaurantId: effectiveRestId, branchId } }));
   },
 }));

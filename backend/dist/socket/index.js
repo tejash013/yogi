@@ -14,13 +14,10 @@ export function attachSocketHandlers(server) {
                 if (configuredOrigins.length > 0 && configuredOrigins.includes(origin)) {
                     return callback(null, true);
                 }
-                if (origin.startsWith('http://localhost') || origin.startsWith('http://127.0.0.1')) {
+                if (process.env.NODE_ENV !== 'production' && (origin.startsWith('http://localhost') || origin.startsWith('http://127.0.0.1'))) {
                     return callback(null, true);
                 }
-                if (origin.startsWith('https://') && origin.endsWith('.vercel.app')) {
-                    return callback(null, true);
-                }
-                if (configuredOrigins.length === 0) {
+                if (process.env.ALLOW_VERCEL_PREVIEWS === 'true' && origin.startsWith('https://') && origin.endsWith('.vercel.app')) {
                     return callback(null, true);
                 }
                 return callback(new Error('Origin is not allowed'));

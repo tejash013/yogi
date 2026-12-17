@@ -23,8 +23,17 @@ export default defineConfig({
           if (id.includes('node_modules/react-icons/')) {
             return 'vendor-icons';
           }
-          if (id.includes('node_modules/axios/') || id.includes('node_modules/socket.io-client/') || id.includes('node_modules/zustand/') || id.includes('node_modules/qrcode.react/') || id.includes('node_modules/zod/')) {
-            return 'vendor-utils';
+          if (id.includes('node_modules/axios/') || id.includes('node_modules/zustand/')) {
+            return 'vendor-core';
+          }
+          if (id.includes('node_modules/socket.io-client/') || id.includes('node_modules/engine.io-client/')) {
+            return 'vendor-socket';
+          }
+          if (id.includes('node_modules/qrcode.react/')) {
+            return 'vendor-qr';
+          }
+          if (id.includes('node_modules/zod/')) {
+            return 'vendor-zod';
           }
         },
       },

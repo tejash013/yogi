@@ -35,11 +35,9 @@ export default function Checkout() {
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!formData.notes) {
-      const defaultNotes = cartSpecialInstructions || items.map((i) => i.specialInstructions).filter(Boolean).join(', ') || '';
-      if (defaultNotes) {
-        setFormData((prev) => ({ ...prev, notes: defaultNotes }));
-      }
+    const defaultNotes = cartSpecialInstructions || items.map((i) => i.specialInstructions).filter(Boolean).join(', ') || '';
+    if (defaultNotes) {
+      setFormData((prev) => (prev.notes ? prev : { ...prev, notes: defaultNotes }));
     }
   }, [cartSpecialInstructions, items]);
 

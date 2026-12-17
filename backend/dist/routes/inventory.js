@@ -7,10 +7,6 @@ import { authenticate, requirePermission } from '../middleware/auth.js';
 import { permissions } from '../auth/permissions.js';
 import { tenantFilter } from '../utils/tenant.js';
 const router = Router();
-function paginate(items, page, limit) {
-    const start = (page - 1) * limit;
-    return paginated(items.slice(start, start + limit), items.length, page, limit);
-}
 router.get('/', authenticate, requirePermission(permissions.inventoryRead), validateQuery(paginationQuerySchema), async (req, res) => {
     const page = Number(req.query.page ?? 1);
     const limit = Number(req.query.limit ?? 10);
@@ -23,12 +19,15 @@ router.get('/', authenticate, requirePermission(permissions.inventoryRead), vali
             { supplier: { $regex: q, $options: 'i' } },
         ];
     }
-    const items = await Inventory.find(filter)
-        .sort({ name: 1 })
-        .skip((page - 1) * limit)
-        .limit(limit)
-        .exec();
-    return res.json(paginate(items, page, limit));
+    const [items, total] = await Promise.all([
+        Inventory.find(filter)
+            .sort({ name: 1 })
+            .skip((page - 1) * limit)
+            .limit(limit)
+            .exec(),
+        Inventory.countDocuments(filter).exec(),
+    ]);
+    return res.json(paginated(items, total, page, limit));
 });
 router.get('/:id', authenticate, requirePermission(permissions.inventoryRead), validateParams(idParamSchema), async (req, res) => {
     const item = await Inventory.findOne({ _id: req.params.id, ...tenantFilter(req) }).exec();

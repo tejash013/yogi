@@ -7,7 +7,7 @@ import { authenticate, optionalAuth, requireRole } from '../middleware/auth.js';
 import { failure, success } from '../utils/response.js';
 import { validateBody, validateParams } from '../middleware/validate.js';
 import { idParamSchema } from '../validation/schemas.js';
-import { tenantFilter } from '../utils/tenant.js';
+import { invalidateOutletStatusCache, setPublicCatalogCacheHeaders, tenantFilter } from '../utils/tenant.js';
 import { geocodeAddress } from '../utils/geocoding.js';
 const router = Router();
 // Structured Address Schema
@@ -146,15 +146,18 @@ router.get('/restaurants', optionalAuth, async (req, res) => {
         }
         return resolved;
     });
+    setPublicCatalogCacheHeaders(req, res, 30, 120);
     return res.json(success(enriched, 'Restaurants loaded'));
 });
 // GET /api/tenants/restaurants/:id - Get single restaurant by ID
 router.get('/restaurants/:id', optionalAuth, validateParams(idParamSchema), async (req, res) => {
-    const restaurant = await Restaurant.findById(req.params.id).lean().exec();
+    const [restaurant, branchCount] = await Promise.all([
+        Restaurant.findById(req.params.id).lean().exec(),
+        Branch.countDocuments({ restaurantId: req.params.id, isActive: true }).exec(),
+    ]);
     if (!restaurant)
         return res.status(404).json(failure('Restaurant not found'));
     const enriched = withResolvedCoords(restaurant);
-    const branchCount = await Branch.countDocuments({ restaurantId: restaurant._id, isActive: true }).exec();
     return res.json(success({ ...enriched, branchCount }, 'Restaurant loaded'));
 });
 // POST /api/tenants/restaurants - Provision new restaurant (Platform Admin or Owner)
@@ -180,6 +183,7 @@ router.post('/restaurants', authenticate, requireRole(['platformAdmin', 'owner']
         }
     }
     const restaurant = await Restaurant.create(payload);
+    invalidateOutletStatusCache();
     // If created by an owner whose restaurantId is not yet assigned, link it
     if (req.user?.role === 'owner' && !req.user.restaurantId) {
         await User.findByIdAndUpdate(req.user.id, { $set: { restaurantId: restaurant._id } });
@@ -216,6 +220,7 @@ router.put('/restaurants/:id', authenticate, requireRole(['platformAdmin', 'owne
     if (payload.isActive !== undefined) {
         await Branch.updateMany({ restaurantId: req.params.id }, { $set: { isActive: payload.isActive } }).exec();
     }
+    invalidateOutletStatusCache();
     return res.json(success(withResolvedCoords(updated), 'Restaurant updated successfully'));
 });
 // DELETE /api/tenants/restaurants/:id - Deactivate or Delete restaurant (Platform Admin or Owner)
@@ -229,6 +234,7 @@ router.delete('/restaurants/:id', authenticate, requireRole(['platformAdmin', 'o
         if (!deleted)
             return res.status(404).json(failure('Restaurant not found'));
         await Branch.deleteMany({ restaurantId: req.params.id }).exec();
+        invalidateOutletStatusCache();
         return res.json(success(null, 'Restaurant and its branches permanently deleted'));
     }
     const deactivated = await Restaurant.findByIdAndUpdate(req.params.id, { $set: { isActive: false } }, { new: true }).exec();
@@ -236,6 +242,7 @@ router.delete('/restaurants/:id', authenticate, requireRole(['platformAdmin', 'o
         return res.status(404).json(failure('Restaurant not found'));
     // Also deactivate child branches
     await Branch.updateMany({ restaurantId: req.params.id }, { $set: { isActive: false } }).exec();
+    invalidateOutletStatusCache();
     return res.json(success(deactivated, 'Restaurant deactivated successfully'));
 });
 // GET /api/tenants/branches - Public or filtered list of branches across restaurants
@@ -314,6 +321,7 @@ router.post('/restaurants/:id/branches', authenticate, requireRole(['platformAdm
         }
     }
     const branch = await Branch.create(payload);
+    invalidateOutletStatusCache();
     return res.status(201).json(success(withResolvedCoords(branch.toObject()), 'Branch created successfully'));
 });
 // PUT /api/tenants/branches/:id - Update branch details (Platform Admin, Owner, or assigned Manager)
@@ -364,6 +372,7 @@ router.put('/branches/:id', authenticate, requireRole(['platformAdmin', 'owner',
             await manager.save();
         }
     }
+    invalidateOutletStatusCache();
     return res.json(success(withResolvedCoords(updated), 'Branch updated successfully'));
 });
 // DELETE /api/tenants/branches/:id - Deactivate or Delete branch (Platform Admin or Owner)
@@ -377,9 +386,11 @@ router.delete('/branches/:id', authenticate, requireRole(['platformAdmin', 'owne
     const permanent = req.query.permanent === 'true';
     if (permanent) {
         await Branch.findByIdAndDelete(req.params.id).exec();
+        invalidateOutletStatusCache();
         return res.json(success(null, 'Branch permanently deleted'));
     }
     const deactivated = await Branch.findByIdAndUpdate(req.params.id, { $set: { isActive: false } }, { new: true }).exec();
+    invalidateOutletStatusCache();
     return res.json(success(deactivated, 'Branch deactivated successfully'));
 });
 export default router;

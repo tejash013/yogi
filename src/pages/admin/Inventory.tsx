@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Button, Card, CardContent, Table, Badge, Search } from '@/components/ui';
 import { PageHeader, TenantSelector } from '@/components/common';
 import { inventoryApi } from '@/api';
@@ -44,7 +44,7 @@ export default function Inventory() {
     maxStockLevel: '0',
   });
 
-  const fetchInventory = async () => {
+  const fetchInventory = useCallback(async () => {
     setIsLoading(true);
     setError('');
 
@@ -61,11 +61,11 @@ export default function Inventory() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [search]);
 
   useEffect(() => {
     void fetchInventory();
-  }, [search, branchId]);
+  }, [fetchInventory, branchId]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

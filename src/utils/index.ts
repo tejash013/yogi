@@ -193,6 +193,23 @@ export function extractChefInstructions(notes?: string): string | undefined {
   return undefined;
 }
 
+/**
+ * Apply Cloudinary auto-format, auto-quality, and width sizing transforms when applicable.
+ */
+export function optimizeImageUrl(url: string, width: number = 600): string {
+  if (!url || typeof url !== 'string') return url;
+  if (!url.includes('res.cloudinary.com') || !url.includes('/image/upload/')) {
+    return url;
+  }
+  const [prefix, rest] = url.split('/image/upload/');
+  if (!rest) return url;
+  // Avoid duplicating transforms if already transformed (e.g. starts with f_, q_, w_, c_)
+  if (/^(f_|q_|w_|c_|ar_)/.test(rest)) {
+    return url;
+  }
+  return `${prefix}/image/upload/f_auto,q_auto,w_${width},c_limit/${rest}`;
+}
+
 export * from './address';
 
 

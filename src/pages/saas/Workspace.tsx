@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { tenantsApi } from '@/api/endpoints';
 import { useAuthStore, useTenantStore } from '@/store';
@@ -116,21 +116,20 @@ export default function Workspace() {
     [displayRestaurants, selectedRestaurant],
   );
 
-  const fetchRestaurants = async () => {
+  const fetchRestaurants = useCallback(async () => {
     try {
       const response = await tenantsApi.getRestaurants({ includeInactive: true });
       const items = response.data.data;
       setRestaurants(items);
-      if (!selectedRestaurant && items.length > 0) {
-        const defaultRest = (isOwner && user?.restaurantId) || activeRestaurantId || items[0]._id;
-        setSelectedRestaurant(defaultRest);
+      if (items.length > 0) {
+        setSelectedRestaurant((prev) => prev || (isOwner && user?.restaurantId) || activeRestaurantId || items[0]._id);
       }
     } catch {
       setMessage({ type: 'error', text: 'Workspace directory could not be loaded.' });
     } finally {
       setLoading(false);
     }
-  };
+  }, [activeRestaurantId, isOwner, user?.restaurantId]);
 
   const fetchBranches = async (restaurantId: string) => {
     setBranchesLoading(true);
@@ -146,7 +145,7 @@ export default function Workspace() {
 
   useEffect(() => {
     void fetchRestaurants();
-  }, [activeRestaurantId]);
+  }, [fetchRestaurants]);
 
   useEffect(() => {
     if (!selectedRestaurant) {

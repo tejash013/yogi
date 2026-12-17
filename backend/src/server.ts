@@ -18,6 +18,35 @@ import { seedDatabase } from './data/seed.js';
 
 const port = Number(process.env.PORT ?? 3000);
 
+async function runStartupMaintenance() {
+  try {
+    const [migratedUsers, migratedPlatformAdmins, migratedMenuItems] = await Promise.all([
+      User.updateMany({ role: 'admin' }, { $set: { role: 'manager' } }),
+      User.updateMany(
+        { role: { $in: ['platformadmin', 'platform-admin'] } },
+        { $set: { role: 'platformAdmin' } },
+      ),
+      MenuItem.updateMany(
+        { availableQty: { $exists: true } },
+        { $unset: { availableQty: 1 } },
+      ),
+    ]);
+    if (migratedUsers.modifiedCount > 0) {
+      logger.info({ count: migratedUsers.modifiedCount }, 'Migrated legacy admin users to manager');
+    }
+    if (migratedPlatformAdmins.modifiedCount > 0) {
+      logger.info({ count: migratedPlatformAdmins.modifiedCount }, 'Normalized platform administrator roles');
+    }
+    if (migratedMenuItems.modifiedCount > 0) {
+      logger.info({ count: migratedMenuItems.modifiedCount }, 'Removed legacy menu availability quantities');
+    }
+    await seedDatabase();
+    logger.info('Startup maintenance and seed checks complete');
+  } catch (error) {
+    logger.warn({ err: error }, 'Non-fatal startup maintenance error');
+  }
+}
+
 async function startServer() {
   try {
     if (!process.env.MONGODB_URI) {
@@ -26,25 +55,6 @@ async function startServer() {
 
     logger.info('Connecting to MongoDB');
     await connectDatabase();
-    const migratedUsers = await User.updateMany({ role: 'admin' }, { $set: { role: 'manager' } });
-    if (migratedUsers.modifiedCount > 0) {
-      logger.info({ count: migratedUsers.modifiedCount }, 'Migrated legacy admin users to manager');
-    }
-    const migratedPlatformAdmins = await User.updateMany(
-      { role: { $in: ['platformadmin', 'platform-admin'] } },
-      { $set: { role: 'platformAdmin' } },
-    );
-    if (migratedPlatformAdmins.modifiedCount > 0) {
-      logger.info({ count: migratedPlatformAdmins.modifiedCount }, 'Normalized platform administrator roles');
-    }
-    const migratedMenuItems = await MenuItem.updateMany(
-      { availableQty: { $exists: true } },
-      { $unset: { availableQty: 1 } },
-    );
-    if (migratedMenuItems.modifiedCount > 0) {
-      logger.info({ count: migratedMenuItems.modifiedCount }, 'Removed legacy menu availability quantities');
-    }
-    await seedDatabase();
     logger.info('Successfully connected to MongoDB');
   } catch (error) {
     logger.fatal({ err: error }, 'MongoDB connection error');
@@ -56,6 +66,7 @@ async function startServer() {
 
   server.listen(port, '0.0.0.0', () => {
     logger.info({ port, host: '0.0.0.0' }, 'Backend server listening');
+    void runStartupMaintenance();
   });
 
   const shutdown = async (signal: string) => {

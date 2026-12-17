@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Badge, Search, Table } from '@/components/ui';
 import { PageHeader } from '@/components/common';
 import { usersApi, subscriptionsApi, tenantsApi } from '@/api/endpoints';
@@ -51,7 +51,7 @@ export default function Users() {
     branchId: '',
   });
 
-  const loadTenantsAndBranches = async () => {
+  const loadTenantsAndBranches = useCallback(async () => {
     try {
       const [rRes, bRes] = await Promise.all([
         tenantsApi.getRestaurants({ includeInactive: true }).catch(() => ({ data: { data: [] } })),
@@ -64,9 +64,9 @@ export default function Users() {
     } catch (err) {
       console.warn('Failed to load tenants for User Access Control', err);
     }
-  };
+  }, []);
 
-  const loadUsers = async () => {
+  const loadUsers = useCallback(async () => {
     setIsLoading(true);
     setError('');
     try {
@@ -82,19 +82,18 @@ export default function Users() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [search]);
 
   useEffect(() => {
     void loadUsers();
     void loadTenantsAndBranches();
-  }, [search, syncVersion]);
+  }, [loadUsers, loadTenantsAndBranches, syncVersion]);
 
   useEffect(() => {
-    void loadTenantsAndBranches();
     if (storeRestaurants.length === 0 || storeBranches.length === 0) {
       void useTenantStore.getState().loadTenants();
     }
-  }, []);
+  }, [storeRestaurants.length, storeBranches.length]);
 
   const updateAccess = async (
     user: UserRow,

@@ -158,28 +158,40 @@ const seededOffers = defaultOffers.map((offer) => {
 });
 
 export async function seedDatabase() {
+  // Fast parallel check: skip heavy migrations/index-sync when database is already seeded
+  const [restaurantCount, categoryCount, offerCount, tableCount] = await Promise.all([
+    Restaurant.countDocuments().exec(),
+    Category.countDocuments({ ...tenant, isActive: true }).exec(),
+    Offer.countDocuments({ ...tenant, isActive: true }).exec(),
+    Table.countDocuments({ ...tenant }).exec(),
+  ]);
+
+  if (restaurantCount > 0 && categoryCount > 0 && offerCount > 0 && tableCount > 0) {
+    return;
+  }
+
   try {
     await Offer.collection.dropIndex('restaurantId_1_branchId_1_code_1').catch(() => undefined);
   } catch {
     // Ignore missing index issues while cleaning stale duplicates.
   }
 
-  await Category.updateMany(
-    { $or: [{ restaurantId: { $exists: false } }, { branchId: { $exists: false } }] },
-    { $set: tenant }
-  ).catch(() => undefined);
-  await MenuItem.updateMany(
-    { $or: [{ restaurantId: { $exists: false } }, { branchId: { $exists: false } }] },
-    { $set: tenant }
-  ).catch(() => undefined);
-
-  await Offer.updateMany(
-    { $or: [{ offerType: { $ne: 'coupon' }, code: { $exists: true } }, { offerType: 'coupon', code: { $in: [null, ''] } }] },
-    { $unset: { code: '' } }
-  ).catch(() => undefined);
+  await Promise.all([
+    Category.updateMany(
+      { $or: [{ restaurantId: { $exists: false } }, { branchId: { $exists: false } }] },
+      { $set: tenant }
+    ).catch(() => undefined),
+    MenuItem.updateMany(
+      { $or: [{ restaurantId: { $exists: false } }, { branchId: { $exists: false } }] },
+      { $set: tenant }
+    ).catch(() => undefined),
+    Offer.updateMany(
+      { $or: [{ offerType: { $ne: 'coupon' }, code: { $exists: true } }, { offerType: 'coupon', code: { $in: [null, ''] } }] },
+      { $unset: { code: '' } }
+    ).catch(() => undefined),
+  ]);
 
   // Seed default SaaS Restaurants and Branches
-  const restaurantCount = await Restaurant.countDocuments().exec();
   if (restaurantCount === 0) {
     const r1 = await Restaurant.create({
       _id: DEFAULT_RESTAURANT_ID,
@@ -237,7 +249,6 @@ export async function seedDatabase() {
     });
   }
 
-  const categoryCount = await Category.countDocuments({ ...tenant, isActive: true }).exec();
   if (categoryCount === 0) {
     const categories = await Category.insertMany(defaultCategories.map((category) => ({ ...tenant, ...category })));
     const categoryMap = new Map(categories.map((category) => [category.name, category._id]));
@@ -253,38 +264,37 @@ export async function seedDatabase() {
     await MenuItem.insertMany(items);
   }
 
-  const offerCount = await Offer.countDocuments({ ...tenant, isActive: true }).exec();
   if (offerCount === 0) {
     await Offer.insertMany(seededOffers.map((offer) => ({ ...tenant, ...offer })));
   }
 
-  const tableCount = await Table.countDocuments({ ...tenant }).exec();
   if (tableCount === 0) {
     await Table.insertMany(defaultTables.map((table) => ({ ...tenant, ...table })));
   }
 
   // Backfill coordinates for any existing branches or restaurants missing them
-  const branchesWithoutCoords = await Branch.find({
-    $or: [{ latitude: { $exists: false } }, { latitude: null }, { longitude: { $exists: false } }, { longitude: null }],
-  }).exec();
+  const [branchesWithoutCoords, restaurantsWithoutCoords] = await Promise.all([
+    Branch.find({
+      $or: [{ latitude: { $exists: false } }, { latitude: null }, { longitude: { $exists: false } }, { longitude: null }],
+    }).lean().exec(),
+    Restaurant.find({
+      $or: [{ latitude: { $exists: false } }, { latitude: null }, { longitude: { $exists: false } }, { longitude: null }],
+    }).lean().exec(),
+  ]);
 
-  for (const b of branchesWithoutCoords) {
-    const coords = geocodeAddress(b.address, b.name);
-    if (coords) {
-      await Branch.updateOne({ _id: b._id }, { $set: { latitude: coords.latitude, longitude: coords.longitude } });
-    }
-  }
-
-  const restaurantsWithoutCoords = await Restaurant.find({
-    $or: [{ latitude: { $exists: false } }, { latitude: null }, { longitude: { $exists: false } }, { longitude: null }],
-  }).exec();
-
-  for (const r of restaurantsWithoutCoords) {
-    const coords = geocodeAddress(r.address, r.name);
-    if (coords) {
-      await Restaurant.updateOne({ _id: r._id }, { $set: { latitude: coords.latitude, longitude: coords.longitude } });
-    }
-  }
-
-  await Offer.syncIndexes();
+  await Promise.all([
+    ...branchesWithoutCoords.map((b) => {
+      const coords = geocodeAddress(b.address, b.name);
+      return coords
+        ? Branch.updateOne({ _id: b._id }, { $set: { latitude: coords.latitude, longitude: coords.longitude } })
+        : Promise.resolve();
+    }),
+    ...restaurantsWithoutCoords.map((r) => {
+      const coords = geocodeAddress(r.address, r.name);
+      return coords
+        ? Restaurant.updateOne({ _id: r._id }, { $set: { latitude: coords.latitude, longitude: coords.longitude } })
+        : Promise.resolve();
+    }),
+    Offer.syncIndexes(),
+  ]);
 }

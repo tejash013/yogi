@@ -7,10 +7,6 @@ import { authenticate, requirePermission } from '../middleware/auth.js';
 import { permissions } from '../auth/permissions.js';
 import { tenantFilter } from '../utils/tenant.js';
 const router = Router();
-function paginate(items, page, limit) {
-    const start = (page - 1) * limit;
-    return paginated(items.slice(start, start + limit), items.length, page, limit);
-}
 router.get('/', authenticate, requirePermission(permissions.employeesRead), validateQuery(employeeQuerySchema), async (req, res) => {
     const page = Number(req.query.page ?? 1);
     const limit = Number(req.query.limit ?? 10);
@@ -23,12 +19,15 @@ router.get('/', authenticate, requirePermission(permissions.employeesRead), vali
             { role: { $regex: q, $options: 'i' } },
         ];
     }
-    const employees = await Employee.find(filter)
-        .sort({ name: 1 })
-        .skip((page - 1) * limit)
-        .limit(limit)
-        .exec();
-    return res.json(paginate(employees, page, limit));
+    const [employees, total] = await Promise.all([
+        Employee.find(filter)
+            .sort({ name: 1 })
+            .skip((page - 1) * limit)
+            .limit(limit)
+            .exec(),
+        Employee.countDocuments(filter).exec(),
+    ]);
+    return res.json(paginated(employees, total, page, limit));
 });
 router.get('/:id', authenticate, requirePermission(permissions.employeesRead), validateParams(idParamSchema), async (req, res) => {
     const employee = await Employee.findOne({ _id: req.params.id, ...tenantFilter(req) }).exec();

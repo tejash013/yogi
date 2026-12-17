@@ -28,17 +28,20 @@ export default function CustomerProfile() {
     birthday: '',
   });
 
+  const userId = user?._id || user?.id;
+
   useEffect(() => {
-    if (!user) {
+    const currentUser = useAuthStore.getState().user;
+    if (!currentUser || !userId) {
       navigate(ROUTES.AUTH.LOGIN);
       return;
     }
 
     setForm({
-      firstName: user.firstName || '',
-      lastName: user.lastName || '',
-      email: user.email || '',
-      phone: user.phone || '',
+      firstName: currentUser.firstName || '',
+      lastName: currentUser.lastName || '',
+      email: currentUser.email || '',
+      phone: currentUser.phone || '',
       birthday: '',
     });
 
@@ -82,7 +85,7 @@ export default function CustomerProfile() {
     } catch {
       setFavoriteCount(0);
     }
-  }, [user?._id, user?.id, navigate, setUser]);
+  }, [userId, navigate, setUser]);
 
   // Compute points and tier dynamically: 10 points per ₹100 spent
   const totalSpent = useMemo(() => {

@@ -2,7 +2,9 @@ import { useState, useEffect } from 'react';
 import { Outlet } from 'react-router-dom';
 import { KitchenHeader, KitchenSidebar } from '@/components/kitchen';
 import { ToastContainer } from '@/components/ui';
-import { useToastStore, useKitchenStore } from '@/store';
+import { useToastStore } from '@/store/toastStore';
+import { useKitchenStore } from '@/store/kitchenStore';
+import { useOrderSyncStore } from '@/store/orderSyncStore';
 import { useOrderAlertSound } from '@/hooks/useOrderAlert';
 
 /**
@@ -15,15 +17,17 @@ export default function KitchenLayout() {
   const toasts = useToastStore((s) => s.toasts);
   const dismissToast = useToastStore((s) => s.dismissToast);
   const fetchOrders = useKitchenStore((s) => s.fetchOrders);
+  const syncVersion = useOrderSyncStore((s) => s.version);
 
   useEffect(() => {
-    // Fetch immediately on mount
     void fetchOrders();
+  }, [fetchOrders, syncVersion]);
 
-    // Auto-poll every 5 seconds for live orders
+  useEffect(() => {
+    // Fallback safety poll every 25s (Socket.IO drives real-time refreshes via syncVersion)
     const interval = setInterval(() => {
       void fetchOrders();
-    }, 5000);
+    }, 25000);
 
     return () => clearInterval(interval);
   }, [fetchOrders]);
