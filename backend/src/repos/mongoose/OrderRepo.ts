@@ -40,6 +40,13 @@ class OrderRepo implements IOrderRepo {
     return Order.findOneAndUpdate({ _id: id, ...filter }, update, { new: true }).exec();
   }
 
+  async deleteById(id: string, filter: any = {}) {
+    const existing = await Order.findOne({ _id: id, ...filter }).lean().exec();
+    if (!existing) return null;
+    await Order.deleteOne({ _id: id, ...filter }).exec();
+    return existing;
+  }
+
   async findByUser(userId: string, filter: any = {}) {
     return Order.find({ user: userId, ...filter })
       .populate('table', 'label status')

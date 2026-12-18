@@ -49,8 +49,11 @@ function FilterChip({ label, active, onClick }: FilterChipProps) {
 export default function OrderList({ orders, onSelect }: Props) {
   const query = useCashierStore((s) => s.orders);
   const selectedOrderId = useCashierStore((s) => s.selectedOrderId);
+  const deleteOrder = useCashierStore((s) => s.deleteOrder);
   const [search, setSearch] = useState('');
   const [filters, setFilters] = useState<Filters>(defaultFilters);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   useEffect(() => {
     const unsubscribe = useOrderSyncStore.subscribe((state) => {
@@ -127,38 +130,87 @@ export default function OrderList({ orders, onSelect }: Props) {
             No orders match your search.
           </div>
         )}
-        {filtered.map((o) => (
-          <button
-            key={o.id}
-            type="button"
-            onClick={() => onSelect(o.id)}
-            className={cn(
-              'block w-full rounded-xl border p-3 text-left transition-colors',
-              selectedOrderId === o.id
-                ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20'
-                : 'border-neutral-200 bg-white hover:border-primary-300 dark:border-neutral-700 dark:bg-neutral-800 dark:hover:border-primary-700'
-            )}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-bold text-neutral-900 dark:text-white">{o.orderNumber}</span>
-              <span className="text-xs text-neutral-400">{getRelativeTime(o.createdAt)}</span>
+        {filtered.map((o) => {
+          const isConfirming = confirmDeleteId === o.id;
+          const isDeleting = deletingId === o.id;
+          return (
+            <div
+              key={o.id}
+              onClick={() => onSelect(o.id)}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onSelect(o.id);
+                }
+              }}
+              className={cn(
+                'block w-full cursor-pointer rounded-xl border p-3 text-left transition-colors',
+                selectedOrderId === o.id
+                  ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20'
+                  : 'border-neutral-200 bg-white hover:border-primary-300 dark:border-neutral-700 dark:bg-neutral-800 dark:hover:border-primary-700'
+              )}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-neutral-900 dark:text-white">{o.orderNumber}</span>
+                <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                  <span className="text-xs text-neutral-400">{getRelativeTime(o.createdAt)}</span>
+                  {isConfirming ? (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={isDeleting}
+                        onClick={async () => {
+                          setDeletingId(o.id);
+                          await deleteOrder(o.id);
+                          setDeletingId(null);
+                          setConfirmDeleteId(null);
+                        }}
+                        className="rounded-lg bg-red-600 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                      >
+                        {isDeleting ? 'Deleting...' : 'Confirm'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="rounded-lg bg-neutral-200 px-2 py-0.5 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-300 dark:bg-neutral-700 dark:text-neutral-200"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(o.id)}
+                      className="rounded-lg border border-red-200 bg-red-50 px-2 py-0.5 text-[11px] font-bold text-red-600 transition hover:bg-red-100 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-400"
+                      title="Delete bill"
+                    >
+                      🗑 Delete
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="mt-1 flex items-center justify-between gap-2 text-sm">
+                <span className="truncate text-neutral-600 dark:text-neutral-300">
+                  {o.customer.name}
+                  {o.tableNumber
+                    ? ` · ${typeof o.tableNumber === 'object'
+                        ? ((o.tableNumber as any).label || `Table ${(o.tableNumber as any).number ?? ''}`)
+                        : `Table ${o.tableNumber}`}`
+                    : ''} · {ORDER_TYPE_LABELS[o.orderType]}
+                </span>
+                <span className="font-semibold text-neutral-900 dark:text-white">{formatINR(o.total)}</span>
+              </div>
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <PaymentStatusBadge status={o.paymentStatus} />
+                <span className="text-[11px] font-semibold text-primary-600 dark:text-primary-400">
+                  Tap to open & add items →
+                </span>
+              </div>
             </div>
-            <div className="mt-1 flex items-center justify-between gap-2 text-sm">
-              <span className="truncate text-neutral-600 dark:text-neutral-300">
-                {o.customer.name}
-                {o.tableNumber
-                  ? ` · ${typeof o.tableNumber === 'object'
-                      ? ((o.tableNumber as any).label || `Table ${(o.tableNumber as any).number ?? ''}`)
-                      : `Table ${o.tableNumber}`}`
-                  : ''} · {ORDER_TYPE_LABELS[o.orderType]}
-              </span>
-              <span className="font-semibold text-neutral-900 dark:text-white">{formatINR(o.total)}</span>
-            </div>
-            <div className="mt-2">
-              <PaymentStatusBadge status={o.paymentStatus} />
-            </div>
-          </button>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

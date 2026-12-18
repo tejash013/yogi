@@ -120,6 +120,7 @@ interface CashierState {
   saveCurrentAsDraft: () => { ok: boolean; error?: string };
   loadDraftBill: (draftId: string) => void;
   deleteDraftBill: (draftId: string) => void;
+  deleteOrder: (orderId: string) => Promise<{ ok: boolean; error?: string }>;
 }
 
 const uid = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -442,9 +443,11 @@ const hydrateCashierData = async () => {
       );
       if (existingInDb) {
         resolvedCurrentBill = existingInDb.items.length >= storedActiveBill.items.length ? existingInDb : { ...existingInDb, ...storedActiveBill };
-      } else {
+      } else if (isLocalOrderId(storedActiveBill.id)) {
         mergedOrders = [storedActiveBill, ...mergedOrders];
         resolvedCurrentBill = storedActiveBill;
+      } else {
+        saveActiveBillToStorage(null);
       }
     }
 
@@ -653,6 +656,36 @@ splitPayments: [],
     const bill = get().currentBill;
     if (!bill) return;
 
+    const targetTableId = data.tableId !== undefined ? data.tableId || undefined : bill.tableId;
+    const parsedTargetNum =
+      data.tableNumber !== undefined ? Number(data.tableNumber) || undefined : bill.tableNumber;
+
+    if (data.tableId !== undefined || data.tableNumber !== undefined) {
+      const activeOthers = [
+        ...get().draftBills,
+        ...get().orders,
+      ].filter(
+        (other) =>
+          other.id !== bill.id &&
+          other.paymentStatus !== 'paid' &&
+          other.status !== 'completed' &&
+          other.status !== 'cancelled'
+      );
+
+      const conflict = activeOthers.find(
+        (other) =>
+          (targetTableId && other.tableId === targetTableId) ||
+          (parsedTargetNum !== undefined && other.tableNumber === parsedTargetNum)
+      );
+
+      if (conflict) {
+        useToastStore
+          .getState()
+          .showToast(`Table ${parsedTargetNum ?? ''} already has an active bill (#${conflict.orderNumber})`, 'error');
+        return;
+      }
+    }
+
     const updatedCustomer = {
       ...bill.customer,
       ...(data.customerName !== undefined ? { name: data.customerName } : {}),
@@ -662,8 +695,8 @@ splitPayments: [],
     const updatedBill: CashierOrder = {
       ...bill,
       orderType: data.orderType ?? bill.orderType,
-      tableId: data.tableId !== undefined ? data.tableId || undefined : bill.tableId,
-      tableNumber: data.tableNumber !== undefined ? (Number(data.tableNumber) || undefined) : bill.tableNumber,
+      tableId: targetTableId,
+      tableNumber: parsedTargetNum,
       customer: updatedCustomer,
     };
 
@@ -1388,6 +1421,44 @@ splitPayments: [],
       set({ draftBills: nextDrafts });
     }
     useToastStore.getState().showToast('Draft bill closed', 'info');
+  },
+
+  deleteOrder: async (orderId: string) => {
+    if (!orderId) return { ok: false, error: 'Missing order ID' };
+
+    if (!isLocalOrderId(orderId)) {
+      try {
+        await ordersApi.delete(orderId);
+      } catch (err: any) {
+        const msg = err?.response?.data?.message || 'Failed to delete order';
+        useToastStore.getState().showToast(msg, 'error');
+        return { ok: false, error: msg };
+      }
+    }
+
+    const nextDrafts = get().draftBills.filter((d) => d.id !== orderId);
+    saveDraftBillsToStorage(nextDrafts);
+
+    const isCurrent = get().currentBill?.id === orderId;
+    if (isCurrent) {
+      saveActiveBillToStorage(null);
+    }
+
+    set((s) => ({
+      orders: s.orders.filter((o) => o.id !== orderId),
+      draftBills: nextDrafts,
+      currentBill: isCurrent ? null : s.currentBill,
+      selectedOrderId: s.selectedOrderId === orderId ? null : s.selectedOrderId,
+    }));
+
+    useOrderSyncStore.getState().notifyOrderChange({
+      type: 'delete',
+      orderId,
+      status: 'cancelled',
+      at: new Date().toISOString(),
+    });
+    useToastStore.getState().showToast('Bill deleted successfully', 'success');
+    return { ok: true };
   },
 }));
 

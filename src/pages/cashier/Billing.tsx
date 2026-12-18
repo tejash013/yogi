@@ -240,6 +240,22 @@ export default function Billing() {
 
   const isLocalBill = (id: string) => id.startsWith('pos-') || id.startsWith('draft-');
 
+  const isTableBusy = (table: { id: string; label: string }, excludeBillId?: string) => {
+    const parsedNum = Number.parseInt(table.label.replace(/\D/g, ''), 10);
+    const matchesTable = (b: {
+      id: string;
+      tableId?: string;
+      tableNumber?: number;
+      paymentStatus?: string;
+      status?: string;
+    }) => {
+      if (excludeBillId && b.id === excludeBillId) return false;
+      if (b.paymentStatus === 'paid' || b.status === 'completed' || b.status === 'cancelled') return false;
+      return b.tableId === table.id || (Number.isFinite(parsedNum) && b.tableNumber === parsedNum);
+    };
+    return runningTabs.some(matchesTable) || orders.some(matchesTable);
+  };
+
   const getTabLabel = (bill: typeof currentBill) => {
     if (!bill) return '';
     if (bill.tableNumber) return `Table ${bill.tableNumber}`;
@@ -299,15 +315,12 @@ export default function Billing() {
                 }}
                 className="rounded-xl border border-amber-300 bg-white px-2.5 py-1 text-xs font-bold text-neutral-800 shadow-xs focus:border-primary-500 focus:outline-none dark:border-amber-800 dark:bg-neutral-800 dark:text-neutral-100"
               >
-                <option value="">+ Open / Switch Table...</option>
+                <option value="">+ Open New Table Bill...</option>
                 {tables.map((table) => {
-                  const parsedNum = Number.parseInt(table.label.replace(/\D/g, ''), 10);
-                  const isOpen = runningTabs.some(
-                    (b) => b.tableId === table.id || (Number.isFinite(parsedNum) && b.tableNumber === parsedNum)
-                  );
+                  const isBusy = isTableBusy(table);
                   return (
-                    <option key={table.id} value={table.id}>
-                      {isOpen ? `● ${table.label} (Running)` : `+ ${table.label}`}
+                    <option key={table.id} value={table.id} disabled={isBusy}>
+                      {isBusy ? `🔒 ${table.label} (Already Active)` : `+ ${table.label}`}
                     </option>
                   );
                 })}
@@ -713,11 +726,14 @@ export default function Billing() {
                         className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-1.5 text-xs font-bold dark:border-neutral-700 dark:bg-neutral-800 dark:text-white"
                       >
                         <option value="">Select table</option>
-                        {tables.map((table) => (
-                          <option key={table.id} value={table.id}>
-                            {table.label}
-                          </option>
-                        ))}
+                        {tables.map((table) => {
+                          const isBusy = isTableBusy(table, currentBill.id);
+                          return (
+                            <option key={table.id} value={table.id} disabled={isBusy}>
+                              {isBusy ? `🔒 ${table.label} (In Use)` : table.label}
+                            </option>
+                          );
+                        })}
                       </select>
                     </div>
                   ) : (

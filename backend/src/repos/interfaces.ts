@@ -17,5 +17,6 @@ export interface IOrderRepo {
   findById(id: string): Promise<any | null>;
   create(data: any): Promise<any>;
   updateById(id: string, update: any): Promise<any | null>;
+  deleteById(id: string, filter?: any): Promise<any | null>;
   findByUser(userId: string): Promise<any[]>;
 }

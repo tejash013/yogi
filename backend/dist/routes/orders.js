@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { userRepo, orderRepo } from '../repos/index.js';
 import Table from '../models/Table.js';
 import MenuItem from '../models/MenuItem.js';
+import Invoice from '../models/Invoice.js';
 import { paginated, success, failure } from '../utils/response.js';
 import { getIO } from '../socket/socketServer.js';
 import { validateBody, validateParams, validateQuery } from '../middleware/validate.js';
@@ -280,5 +281,46 @@ router.put('/:id', authenticate, requirePermission(permissions.orderCreate), asy
     }
     emitOrderEvent('order:update', updatedOrder, { id: updatedOrder.id });
     return res.json(success(updatedOrder, 'Order updated successfully'));
+});
+router.delete('/:id', authenticate, requirePermission(permissions.invoicesCreate), validateParams(idParamSchema), async (req, res) => {
+    const tenant = tenantFilter(req);
+    const deletedOrder = await orderRepo.deleteById(req.params.id, tenant);
+    if (!deletedOrder) {
+        return res.status(404).json(failure('Order not found'));
+    }
+    await Invoice.deleteMany({
+        order: deletedOrder._id,
+        status: { $ne: 'paid' },
+        ...tenant,
+    }).exec();
+    if (deletedOrder.table) {
+        const tableId = deletedOrder.table._id ?? deletedOrder.table;
+        const activeOrders = await orderRepo.findPaginated({
+            table: tableId,
+            status: { $in: ['pending', 'confirmed', 'preparing', 'ready', 'served'] },
+            ...tenant,
+        }, 1, 1);
+        if (!activeOrders || activeOrders.total === 0) {
+            const updatedTable = await Table.findOneAndUpdate({ _id: tableId, ...tenant }, { status: 'available' }, { new: true }).exec();
+            if (updatedTable) {
+                emitTenantTableUpdate(tenant, {
+                    tableId: updatedTable._id,
+                    status: updatedTable.status,
+                    label: updatedTable.label,
+                });
+            }
+        }
+    }
+    emitOrderEvent('order:status:update', deletedOrder, { id: String(deletedOrder._id), status: 'cancelled' });
+    await recordAudit({
+        actor: req.user.id,
+        action: 'order.deleted',
+        resourceType: 'Order',
+        resourceId: String(deletedOrder._id),
+        metadata: { total: deletedOrder.total },
+        ip: req.ip,
+        userAgent: req.get('user-agent'),
+    });
+    return res.json(success(null, 'Order deleted successfully'));
 });
 export default router;

@@ -246,6 +246,9 @@ export const ordersApi = {
   updateStatus: (id: string, status: Order['status']) =>
     apiClient.patch<ApiResponse<Order>>(`/api/orders/${id}/status`, { status }),
 
+  delete: (id: string) =>
+    apiClient.delete<ApiResponse<null>>(`/api/orders/${id}`),
+
   track: (id: string) =>
     apiClient.get<ApiResponse<Order>>(`/api/orders/${id}/track`),
 };
