@@ -9,10 +9,15 @@ import { isOutletActive, setPublicCatalogCacheHeaders, tenantFilter } from '../u
 
 const router = Router();
 
-router.get('/', optionalAuth, validateQuery(categoryQuerySchema), async (req, res) => {
+router.get('/', optionalAuth, validateQuery(categoryQuerySchema), async (req: any, res) => {
   const page = Number(req.query.page ?? 1);
   const limit = Number(req.query.limit ?? 20);
   const q = String(req.query.q ?? '').trim();
+  const canIncludeInactive = Boolean(
+    req.query.includeInactive === 'true' &&
+      req.user &&
+      ['manager', 'owner', 'platformAdmin', 'cashier', 'chef'].includes(req.user.role)
+  );
 
   const tenant = tenantFilter(req);
 
@@ -21,7 +26,11 @@ router.get('/', optionalAuth, validateQuery(categoryQuerySchema), async (req, re
     return res.json(paginated([], 0, page, limit));
   }
 
-  let filter: any = { restaurantId: tenant.restaurantId, branchId: tenant.branchId, isActive: { $ne: false } };
+  const filter: any = {
+    restaurantId: tenant.restaurantId,
+    branchId: tenant.branchId,
+    ...(canIncludeInactive ? {} : { isActive: { $ne: false } }),
+  };
 
   if (q) {
     filter.name = { $regex: q, $options: 'i' };

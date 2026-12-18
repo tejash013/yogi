@@ -25,16 +25,17 @@ export default function Categories() {
   const branchId = useTenantStore((state) => state.branchId);
   const restaurantId = useTenantStore((state) => state.restaurantId);
   const [isSaving, setIsSaving] = useState(false);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
   const [createError, setCreateError] = useState('');
-  const [newCategory, setNewCategory] = useState({ name: '', description: '', icon: '🍽️' });
+  const [newCategory, setNewCategory] = useState({ name: '', description: '', icon: '🍽️', isActive: true });
 
   useEffect(() => {
     const loadCategories = async () => {
       setIsLoading(true);
       try {
         const [categoryList, menuList] = await Promise.all([
-          categoriesApi.getAllItems().catch(() => []),
-          menuApi.getAllItems().catch(() => []),
+          categoriesApi.getAllItems({ includeInactive: 'true' }).catch(() => []),
+          menuApi.getAllItems({ includeInactive: 'true' }).catch(() => []),
         ]);
 
         const itemCounts = new Map<string, number>();
@@ -88,6 +89,7 @@ export default function Categories() {
         name: newCategory.name.trim(),
         description: newCategory.description.trim() || 'Curated menu section',
         icon: newCategory.icon,
+        isActive: newCategory.isActive,
       });
 
       useOrderSyncStore.getState().notifyResourceChange({
@@ -96,10 +98,10 @@ export default function Categories() {
         at: new Date().toISOString(),
       });
 
-      setNewCategory({ name: '', description: '', icon: '🍽️' });
+      setNewCategory({ name: '', description: '', icon: '🍽️', isActive: true });
       setShowCreateForm(false);
-      const categoryList = await categoriesApi.getAllItems().catch(() => []);
-      const menuList = await menuApi.getAllItems().catch(() => []);
+      const categoryList = await categoriesApi.getAllItems({ includeInactive: 'true' }).catch(() => []);
+      const menuList = await menuApi.getAllItems({ includeInactive: 'true' }).catch(() => []);
       const itemCounts = new Map<string, number>();
       menuList.forEach((item: any) => {
         const categoryId = String(item?.category?._id ?? item?.category ?? item?.categoryId ?? '');
@@ -119,6 +121,27 @@ export default function Categories() {
       setCreateError(getApiErrorMessage(error, 'Unable to create category. Please check your input and try again.'));
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const toggleCategoryVisibility = async (cat: CategoryRow) => {
+    setTogglingId(cat.id);
+    setCreateError('');
+    try {
+      const nextActive = !cat.active;
+      await categoriesApi.update(cat.id, { isActive: nextActive });
+      setCategories((prev) =>
+        prev.map((row) => (row.id === cat.id ? { ...row, active: nextActive } : row))
+      );
+      useOrderSyncStore.getState().notifyResourceChange({
+        type: 'update',
+        resource: 'category',
+        at: new Date().toISOString(),
+      });
+    } catch (error) {
+      setCreateError(getApiErrorMessage(error, 'Unable to update category visibility.'));
+    } finally {
+      setTogglingId(null);
     }
   };
 
@@ -161,6 +184,14 @@ export default function Categories() {
               <input value={newCategory.icon} onChange={(event) => setNewCategory((current) => ({ ...current, icon: event.target.value || '🍽️' }))} className="w-full rounded-xl border border-[#eadcc7] bg-white px-3 py-2.5 text-lg dark:border-neutral-700 dark:bg-neutral-800" maxLength={2} />
             </div>
           </div>
+          <label className="mt-3 inline-flex items-center gap-2 text-sm font-medium text-neutral-700 dark:text-neutral-200">
+            <input
+              type="checkbox"
+              checked={newCategory.isActive}
+              onChange={(event) => setNewCategory((current) => ({ ...current, isActive: event.target.checked }))}
+            />
+            Available (Show this category and its items in Menu)
+          </label>
           {createError ? <p className="mt-3 text-sm text-red-600">{createError}</p> : null}
           <div className="mt-4 flex justify-end gap-3">
             <Button type="button" variant="ghost" onClick={() => setShowCreateForm(false)}>Cancel</Button>
@@ -225,6 +256,25 @@ export default function Categories() {
                   </div>
                   <div className="break-words rounded-[20px] bg-[#f8f3ee] px-4 py-3 text-sm font-medium text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
                     {cat.description || 'Category overview with live menu data.'}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                      {cat.active ? 'Shown in Customer & POS Menu' : 'Hidden from Customer & POS Menu'}
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={cat.active ? 'outline' : 'primary'}
+                      disabled={togglingId === cat.id}
+                      onClick={() => void toggleCategoryVisibility(cat)}
+                      className="shrink-0 text-xs font-bold"
+                    >
+                      {togglingId === cat.id
+                        ? 'Updating...'
+                        : cat.active
+                        ? 'Hide from Menu'
+                        : 'Show in Menu'}
+                    </Button>
                   </div>
                 </div>
               </Card>

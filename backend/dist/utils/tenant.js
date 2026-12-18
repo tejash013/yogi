@@ -63,7 +63,7 @@ export async function isOutletActive(restaurantId, branchId) {
     outletStatusCache.set(key, { active, expiresAt: Date.now() + OUTLET_STATUS_TTL_MS });
     return active;
 }
-export function setPublicCatalogCacheHeaders(req, res, maxAgeSeconds = 60, swrSeconds = 300) {
+export function setPublicCatalogCacheHeaders(req, res, maxAgeSeconds = 10, swrSeconds = 60) {
     if (!req.user) {
         res.setHeader('Cache-Control', `public, max-age=${maxAgeSeconds}, stale-while-revalidate=${swrSeconds}`);
         res.setHeader('Vary', 'x-restaurant-id, x-branch-id, Authorization');

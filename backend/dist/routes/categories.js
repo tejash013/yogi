@@ -11,12 +11,19 @@ router.get('/', optionalAuth, validateQuery(categoryQuerySchema), async (req, re
     const page = Number(req.query.page ?? 1);
     const limit = Number(req.query.limit ?? 20);
     const q = String(req.query.q ?? '').trim();
+    const canIncludeInactive = Boolean(req.query.includeInactive === 'true' &&
+        req.user &&
+        ['manager', 'owner', 'platformAdmin', 'cashier', 'chef'].includes(req.user.role));
     const tenant = tenantFilter(req);
     // If the restaurant or branch is restricted/paused, return 0 categories for this outlet
     if (!(await isOutletActive(tenant.restaurantId, tenant.branchId))) {
         return res.json(paginated([], 0, page, limit));
     }
-    let filter = { restaurantId: tenant.restaurantId, branchId: tenant.branchId, isActive: { $ne: false } };
+    const filter = {
+        restaurantId: tenant.restaurantId,
+        branchId: tenant.branchId,
+        ...(canIncludeInactive ? {} : { isActive: { $ne: false } }),
+    };
     if (q) {
         filter.name = { $regex: q, $options: 'i' };
     }

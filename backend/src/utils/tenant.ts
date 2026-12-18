@@ -83,7 +83,7 @@ export async function isOutletActive(restaurantId: string, branchId: string): Pr
   return active;
 }
 
-export function setPublicCatalogCacheHeaders(req: any, res: any, maxAgeSeconds = 60, swrSeconds = 300) {
+export function setPublicCatalogCacheHeaders(req: any, res: any, maxAgeSeconds = 10, swrSeconds = 60) {
   if (!req.user) {
     res.setHeader('Cache-Control', `public, max-age=${maxAgeSeconds}, stale-while-revalidate=${swrSeconds}`);
     res.setHeader('Vary', 'x-restaurant-id, x-branch-id, Authorization');

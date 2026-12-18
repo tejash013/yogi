@@ -78,11 +78,28 @@ async function resolveMenuImage(image: unknown, tenant: { restaurantId: string; 
   };
 }
 
-router.get('/', optionalAuth, validateQuery(menuQuerySchema), async (req, res) => {
+async function getInactiveCategoryIds(tenant: { restaurantId: string; branchId: string }) {
+  const rows = await Category.find({
+    restaurantId: tenant.restaurantId,
+    branchId: tenant.branchId,
+    isActive: false,
+  })
+    .select('_id')
+    .lean()
+    .exec();
+  return rows.map((row) => row._id);
+}
+
+router.get('/', optionalAuth, validateQuery(menuQuerySchema), async (req: any, res) => {
   const page = Number(req.query.page ?? 1);
   const limit = Number(req.query.limit ?? 10);
   const q = String(req.query.q ?? '').trim();
   const categoryId = String(req.query.category ?? '').trim();
+  const canIncludeInactive = Boolean(
+    req.query.includeInactive === 'true' &&
+      req.user &&
+      ['manager', 'owner', 'platformAdmin', 'cashier', 'chef'].includes(req.user.role)
+  );
 
   const tenant = tenantFilter(req);
 
@@ -91,21 +108,38 @@ router.get('/', optionalAuth, validateQuery(menuQuerySchema), async (req, res) =
     return res.json(paginated([], 0, page, limit));
   }
 
-  let filter: any = { restaurantId: tenant.restaurantId, branchId: tenant.branchId, isActive: { $ne: false } };
+  const filter: any = {
+    restaurantId: tenant.restaurantId,
+    branchId: tenant.branchId,
+    ...(canIncludeInactive ? {} : { isActive: { $ne: false } }),
+  };
+
+  if (!canIncludeInactive) {
+    const inactiveCatIds = await getInactiveCategoryIds(tenant);
+    if (categoryId) {
+      if (inactiveCatIds.some((id) => String(id) === categoryId)) {
+        setPublicCatalogCacheHeaders(req, res);
+        return res.json(paginated([], 0, page, limit));
+      }
+      filter.category = categoryId;
+    } else if (inactiveCatIds.length > 0) {
+      filter.category = { $nin: inactiveCatIds };
+    }
+  } else if (categoryId) {
+    filter.category = categoryId;
+  }
+
   if (q) {
     filter.$or = [
       { title: { $regex: q, $options: 'i' } },
       { description: { $regex: q, $options: 'i' } },
     ];
   }
-  if (categoryId) {
-    filter.category = categoryId;
-  }
 
   const [total, items] = await Promise.all([
     MenuItem.countDocuments(filter).exec(),
     MenuItem.find(filter)
-      .populate('category', 'name')
+      .populate('category', 'name isActive')
       .skip((page - 1) * limit)
       .limit(limit)
       .lean()
@@ -122,7 +156,16 @@ router.get('/popular', optionalAuth, async (req, res) => {
     return res.json(success([], 'Popular menu items loaded'));
   }
 
-  const items = await MenuItem.find({ ...tenant, isPopular: true, isActive: true }).populate('category', 'name').lean().exec();
+  const inactiveCatIds = await getInactiveCategoryIds(tenant);
+  const items = await MenuItem.find({
+    ...tenant,
+    isPopular: true,
+    isActive: true,
+    ...(inactiveCatIds.length > 0 ? { category: { $nin: inactiveCatIds } } : {}),
+  })
+    .populate('category', 'name isActive')
+    .lean()
+    .exec();
   setPublicCatalogCacheHeaders(req, res);
   return res.json(success(items, 'Popular menu items loaded'));
 });
@@ -133,7 +176,16 @@ router.get('/recommended', optionalAuth, async (req, res) => {
     return res.json(success([], 'Recommended items loaded'));
   }
 
-  const items = await MenuItem.find({ ...tenant, isRecommended: true, isActive: true }).populate('category', 'name').lean().exec();
+  const inactiveCatIds = await getInactiveCategoryIds(tenant);
+  const items = await MenuItem.find({
+    ...tenant,
+    isRecommended: true,
+    isActive: true,
+    ...(inactiveCatIds.length > 0 ? { category: { $nin: inactiveCatIds } } : {}),
+  })
+    .populate('category', 'name isActive')
+    .lean()
+    .exec();
   setPublicCatalogCacheHeaders(req, res);
   return res.json(success(items, 'Recommended items loaded'));
 });
@@ -145,15 +197,17 @@ router.get('/search', optionalAuth, validateQuery(menuQuerySchema.pick({ q: true
     return res.json(paginated([], 0, 1, 10));
   }
 
+  const inactiveCatIds = await getInactiveCategoryIds(tenant);
   const items = await MenuItem.find({
     ...tenant,
     isActive: true,
+    ...(inactiveCatIds.length > 0 ? { category: { $nin: inactiveCatIds } } : {}),
     $or: [
       { title: { $regex: q, $options: 'i' } },
       { description: { $regex: q, $options: 'i' } },
     ],
   })
-    .populate('category', 'name')
+    .populate('category', 'name isActive')
     .lean()
     .exec();
 

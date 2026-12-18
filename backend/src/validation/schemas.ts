@@ -17,6 +17,7 @@ export const categoryCreateSchema = z.object({
   description: z.string().trim().optional(),
   icon: z.string().trim().min(1).max(50).optional(),
   parentId: objectId.optional(),
+  isActive: z.boolean().optional(),
 }).strict();
 export const categoryUpdateSchema = categoryCreateSchema.partial();
 
@@ -95,10 +96,13 @@ export const invoiceQuerySchema = paginationQuerySchema.extend({
   status: z.enum(['pending', 'paid', 'cancelled']).optional(),
 });
 export const employeeQuerySchema = paginationQuerySchema;
-export const categoryQuerySchema = paginationQuerySchema;
+export const categoryQuerySchema = paginationQuerySchema.extend({
+  includeInactive: z.enum(['true', 'false']).optional(),
+});
 
 export const menuQuerySchema = paginationQuerySchema.extend({
   category: objectId.optional(),
+  includeInactive: z.enum(['true', 'false']).optional(),
 });
 export const menuCreateSchema = z.object({
   title: z.string().trim().min(1),
@@ -108,6 +112,7 @@ export const menuCreateSchema = z.object({
   image: z.string().trim().optional().nullable(),
   isPopular: z.boolean().optional(),
   isRecommended: z.boolean().optional(),
+  isActive: z.boolean().optional(),
   tags: z.array(z.string().trim()).optional(),
 }).strict();
 export const menuUpdateSchema = menuCreateSchema.partial();

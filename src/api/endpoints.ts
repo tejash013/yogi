@@ -120,7 +120,7 @@ export const menuApi = {
       params: { limit: 5000, ...params },
     }),
 
-  getAllItems: async (params?: Omit<PaginationParams, 'page' | 'limit'> & { branchId?: string; restaurantId?: string }) => {
+  getAllItems: async (params?: Omit<PaginationParams, 'page' | 'limit'> & { branchId?: string; restaurantId?: string; includeInactive?: 'true' | 'false' }) => {
     const activeBranchId = params?.branchId || localStorage.getItem('restaurantos-branch-id');
     const activeRestaurantId = params?.restaurantId || localStorage.getItem('restaurantos-restaurant-id');
     const limit = 500;
@@ -159,10 +159,10 @@ export const menuApi = {
   getById: (id: string) =>
     apiClient.get<ApiResponse<MenuItem>>(`/api/menu/${id}`),
 
-  create: (item: Partial<MenuItem> & { title?: string; category?: string }) =>
+  create: (item: Partial<MenuItem> & { title?: string; category?: string; isActive?: boolean }) =>
     apiClient.post<ApiResponse<MenuItem>>('/api/menu', item),
 
-  update: (id: string, item: Partial<MenuItem> & { title?: string; category?: string }) =>
+  update: (id: string, item: Partial<MenuItem> & { title?: string; category?: string; isActive?: boolean }) =>
     apiClient.patch<ApiResponse<MenuItem>>(`/api/menu/${id}`, item),
 
   delete: (id: string) =>
@@ -185,10 +185,18 @@ export const categoriesApi = {
   getAll: (params?: PaginationParams) =>
     apiClient.get<PaginatedResponse<Category>>('/api/categories', { params }),
 
-  getAllItems: async (params?: Omit<PaginationParams, 'page' | 'limit'>) => {
+  getAllItems: async (params?: Omit<PaginationParams, 'page' | 'limit'> & { branchId?: string; restaurantId?: string; includeInactive?: 'true' | 'false' }) => {
+    const activeBranchId = params?.branchId || localStorage.getItem('restaurantos-branch-id');
+    const activeRestaurantId = params?.restaurantId || localStorage.getItem('restaurantos-restaurant-id');
     const limit = 500;
     const firstResponse = await apiClient.get<PaginatedResponse<Category>>('/api/categories', {
-      params: { ...params, page: 1, limit },
+      params: {
+        branchId: activeBranchId || undefined,
+        restaurantId: activeRestaurantId || undefined,
+        ...params,
+        page: 1,
+        limit,
+      },
     });
     const firstPage = firstResponse.data;
     const firstItems = Array.isArray(firstPage?.data) ? firstPage.data : [];
@@ -215,8 +223,14 @@ export const categoriesApi = {
   getById: (id: string) =>
     apiClient.get<ApiResponse<Category>>(`/api/categories/${id}`),
 
-  create: (payload: Partial<Category>) =>
+  create: (payload: Partial<Category> & { isActive?: boolean }) =>
     apiClient.post<ApiResponse<Category>>('/api/categories', payload),
+
+  update: (id: string, payload: Partial<Category> & { isActive?: boolean }) =>
+    apiClient.patch<ApiResponse<Category>>(`/api/categories/${id}`, payload),
+
+  delete: (id: string) =>
+    apiClient.delete<ApiResponse<Category>>(`/api/categories/${id}`),
 };
 
 export const reviewsApi = {

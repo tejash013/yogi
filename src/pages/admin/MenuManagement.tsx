@@ -13,21 +13,25 @@ type MenuItemRow = {
   description: string;
   category: string;
   categoryId: string;
+  categoryActive: boolean;
   price: number;
   image: string;
   tags: string[];
   isPopular: boolean;
   isRecommended: boolean;
+  isActive: boolean;
   status: string;
   rating: number;
 };
 
 export default function MenuManagement() {
   const [search, setSearch] = useState('');
+  const [visibilityFilter, setVisibilityFilter] = useState<'all' | 'available' | 'hidden'>('all');
   const [items, setItems] = useState<MenuItemRow[]>([]);
-  const [categories, setCategories] = useState<{ id: string; name: string }[]>([]);
+  const [categories, setCategories] = useState<{ id: string; name: string; isActive: boolean }[]>([]);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | undefined>();
+  const [togglingId, setTogglingId] = useState<string | null>(null);
   const syncVersion = useOrderSyncStore((state) => state.version);
   const branchId = useTenantStore((state) => state.branchId);
   const restaurantId = useTenantStore((state) => state.restaurantId);
@@ -42,42 +46,57 @@ export default function MenuManagement() {
     tags: '',
     isPopular: false,
     isRecommended: false,
+    isActive: true,
   });
 
   const loadData = async () => {
     try {
       setError('');
       const [menuItemsList, categoryResponse] = await Promise.all([
-        menuApi.getAllItems().catch((err) => {
+        menuApi.getAllItems({ includeInactive: 'true' }).catch((err) => {
           console.warn('Unable to load menu items:', err);
           return [];
         }),
-        categoriesApi.getAllItems().catch((err) => {
+        categoriesApi.getAllItems({ includeInactive: 'true' }).catch((err) => {
           console.warn('Unable to load categories:', err);
           return [];
         }),
       ]);
 
-      const nextItems = (menuItemsList ?? []).map((item: any) => ({
-        id: item._id ?? item.id,
-        title: item.title ?? item.name,
-        description: item.description ?? '',
-        category: item.categoryName ?? item.category?.name ?? 'General',
-        categoryId: item.category?._id ?? item.categoryId ?? item.category ?? '',
-        price: Number(item.price ?? 0),
-        image: item.image ?? '',
-        tags: Array.isArray(item.tags) ? item.tags : [],
-        isPopular: Boolean(item.isPopular),
-        isRecommended: Boolean(item.isRecommended),
-        status: item.isActive === false ? 'Out of Stock' : 'Available',
-        rating: Number(item.rating ?? 4.5),
+      const categoryList = (categoryResponse ?? []).map((category: any) => ({
+        id: String(category._id ?? category.id ?? ''),
+        name: String(category.name ?? 'General'),
+        isActive: category.isActive !== false,
       }));
+      const catActiveMap = new Map(categoryList.map((c) => [c.id, c.isActive]));
+
+      const nextItems = (menuItemsList ?? []).map((item: any) => {
+        const catId = String(item.category?._id ?? item.categoryId ?? item.category ?? '');
+        const itemActive = item.isActive !== false;
+        const catActive =
+          typeof item.category?.isActive === 'boolean'
+            ? item.category.isActive
+            : catActiveMap.get(catId) ?? true;
+        return {
+          id: item._id ?? item.id,
+          title: item.title ?? item.name,
+          description: item.description ?? '',
+          category: item.categoryName ?? item.category?.name ?? 'General',
+          categoryId: catId,
+          categoryActive: catActive,
+          price: Number(item.price ?? 0),
+          image: item.image ?? '',
+          tags: Array.isArray(item.tags) ? item.tags : [],
+          isPopular: Boolean(item.isPopular),
+          isRecommended: Boolean(item.isRecommended),
+          isActive: itemActive,
+          status: itemActive ? 'Available' : 'Hidden',
+          rating: Number(item.rating ?? 4.5),
+        };
+      });
 
       setItems(nextItems);
-      setCategories((categoryResponse ?? []).map((category: any) => ({
-        id: category._id ?? category.id,
-        name: category.name,
-      })));
+      setCategories(categoryList);
     } catch (err: any) {
       setError(err?.message || 'Unable to load menu items. Please try again later.');
     }
@@ -89,15 +108,20 @@ export default function MenuManagement() {
 
   const filteredItems = useMemo(
     () =>
-      items.filter((item) =>
-        item.title.toLowerCase().includes(search.toLowerCase()) ||
-        item.category.toLowerCase().includes(search.toLowerCase())
-      ),
-    [items, search]
+      items.filter((item) => {
+        const matchesSearch =
+          item.title.toLowerCase().includes(search.toLowerCase()) ||
+          item.category.toLowerCase().includes(search.toLowerCase());
+        if (!matchesSearch) return false;
+        if (visibilityFilter === 'available') return item.isActive && item.categoryActive;
+        if (visibilityFilter === 'hidden') return !item.isActive || !item.categoryActive;
+        return true;
+      }),
+    [items, search, visibilityFilter]
   );
 
-  const availableCount = filteredItems.filter((item) => item.status === 'Available').length;
-  const outOfStockCount = filteredItems.filter((item) => item.status !== 'Available').length;
+  const availableCount = items.filter((item) => item.isActive && item.categoryActive).length;
+  const outOfStockCount = items.filter((item) => !item.isActive || !item.categoryActive).length;
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -117,6 +141,7 @@ export default function MenuManagement() {
         tags: form.tags ? form.tags.split(',').map((tag) => tag.trim()).filter(Boolean) : [],
         isPopular: form.isPopular,
         isRecommended: form.isRecommended,
+        isActive: form.isActive,
       };
 
       if (editingId) {
@@ -131,7 +156,7 @@ export default function MenuManagement() {
         at: new Date().toISOString(),
       });
 
-      setForm({ title: '', description: '', category: '', price: '0', image: '', tags: '', isPopular: false, isRecommended: false });
+      setForm({ title: '', description: '', category: '', price: '0', image: '', tags: '', isPopular: false, isRecommended: false, isActive: true });
       setEditingId(undefined);
       setShowForm(false);
       await loadData();
@@ -143,7 +168,7 @@ export default function MenuManagement() {
   };
 
   const resetForm = () => {
-    setForm({ title: '', description: '', category: '', price: '0', image: '', tags: '', isPopular: false, isRecommended: false });
+    setForm({ title: '', description: '', category: '', price: '0', image: '', tags: '', isPopular: false, isRecommended: false, isActive: true });
     setEditingId(undefined);
     setShowForm(false);
   };
@@ -158,9 +183,36 @@ export default function MenuManagement() {
       tags: item.tags.join(', '),
       isPopular: item.isPopular,
       isRecommended: item.isRecommended,
+      isActive: item.isActive,
     });
     setEditingId(item.id);
     setShowForm(true);
+  };
+
+  const toggleItemVisibility = async (item: MenuItemRow) => {
+    if (!item.id) return;
+    setTogglingId(item.id);
+    setError('');
+    try {
+      const nextActive = !item.isActive;
+      await menuApi.update(item.id, { isActive: nextActive });
+      setItems((prev) =>
+        prev.map((row) =>
+          row.id === item.id
+            ? { ...row, isActive: nextActive, status: nextActive ? 'Available' : 'Hidden' }
+            : row
+        )
+      );
+      useOrderSyncStore.getState().notifyResourceChange({
+        type: 'update',
+        resource: 'menu',
+        at: new Date().toISOString(),
+      });
+    } catch (toggleError: any) {
+      setError(getApiErrorMessage(toggleError, 'Unable to update item availability.'));
+    } finally {
+      setTogglingId(null);
+    }
   };
 
   const handleImageFile = (file: File | undefined) => {
@@ -208,12 +260,46 @@ export default function MenuManagement() {
         </div>
       ),
     },
-    { key: 'category', header: 'Category' },
+    {
+      key: 'category',
+      header: 'Category',
+      render: (item) => (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span>{item.category}</span>
+          {!item.categoryActive && (
+            <Badge variant="warning" size="sm">Category Hidden</Badge>
+          )}
+        </div>
+      ),
+    },
     { key: 'price', header: 'Price', render: (item) => `₹${item.price.toFixed(2)}` },
     {
       key: 'status',
-      header: 'Status',
-      render: (item) => <Badge variant={item.status === 'Available' ? 'success' : 'error'} size="sm">{item.status}</Badge>,
+      header: 'Menu Visibility',
+      render: (item) => (
+        <button
+          type="button"
+          disabled={togglingId === item.id}
+          onClick={() => void toggleItemVisibility(item)}
+          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold transition ${
+            item.isActive
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
+              : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
+          } disabled:opacity-50`}
+          title={item.isActive ? 'Click to hide from menu' : 'Click to show in menu'}
+        >
+          <span>{item.isActive ? '●' : '○'}</span>
+          <span>
+            {togglingId === item.id
+              ? 'Updating...'
+              : item.isActive
+              ? item.categoryActive
+                ? 'Available (Shown)'
+                : 'Item On (Cat. Hidden)'
+              : 'Hidden (Unavailable)'}
+          </span>
+        </button>
+      ),
     },
     { key: 'rating', header: 'Rating' },
     {
@@ -259,7 +345,9 @@ export default function MenuManagement() {
                 <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 dark:border-neutral-700 dark:bg-neutral-900" required>
                   <option value="">Select category</option>
                   {categories.map((category) => (
-                    <option key={category.id} value={category.id}>{category.name}</option>
+                    <option key={category.id} value={category.id}>
+                      {category.name}{category.isActive ? '' : ' (Hidden)'}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -278,7 +366,11 @@ export default function MenuManagement() {
                 <label className="mb-1 block text-sm font-medium text-neutral-700 dark:text-neutral-200">Tags</label>
                 <input value={form.tags} onChange={(e) => setForm({ ...form, tags: e.target.value })} className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 dark:border-neutral-700 dark:bg-neutral-900" placeholder="vegetarian, healthy, popular" />
               </div>
-              <div className="flex items-center gap-4">
+              <div className="flex flex-wrap items-center gap-4 md:col-span-2">
+                <label className="flex items-center gap-2 text-sm font-medium text-neutral-700 dark:text-neutral-200">
+                  <input type="checkbox" checked={form.isActive} onChange={(e) => setForm({ ...form, isActive: e.target.checked })} />
+                  Available (Show in Menu)
+                </label>
                 <label className="flex items-center gap-2 text-sm text-neutral-700 dark:text-neutral-200"><input type="checkbox" checked={form.isPopular} onChange={(e) => setForm({ ...form, isPopular: e.target.checked })} /> Popular</label>
                 <label className="flex items-center gap-2 text-sm text-neutral-700 dark:text-neutral-200"><input type="checkbox" checked={form.isRecommended} onChange={(e) => setForm({ ...form, isRecommended: e.target.checked })} /> Recommended</label>
               </div>
@@ -309,20 +401,36 @@ export default function MenuManagement() {
           <p className="mt-2 text-sm text-neutral-500 dark:text-neutral-400">Includes dishes ready to serve.</p>
         </Card>
         <Card className="rounded-[1.5rem] border-neutral-200 p-6 shadow-soft dark:border-neutral-700">
-          <p className="text-sm text-neutral-500 dark:text-neutral-400">Out of stock</p>
+          <p className="text-sm text-neutral-500 dark:text-neutral-400">Hidden / Unavailable</p>
           <p className="mt-4 text-3xl font-semibold text-neutral-900 dark:text-white">{outOfStockCount}</p>
-          <p className="mt-2 text-sm text-neutral-500 dark:text-neutral-400">Filtered count for unavailable items.</p>
+          <p className="mt-2 text-sm text-neutral-500 dark:text-neutral-400">Hidden from customer & POS menu without deleting.</p>
         </Card>
       </div>
 
       <Card padding="none">
         <CardHeader>
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h3 className="text-xl font-semibold text-neutral-900 dark:text-white">Menu items</h3>
-              <p className="text-sm text-neutral-500 dark:text-neutral-400">Browse and maintain all dishes in your restaurant menu.</p>
+              <p className="text-sm text-neutral-500 dark:text-neutral-400">Click the Menu Visibility badge on any row to hide or show an item instantly.</p>
             </div>
-            <Button variant="outline" onClick={() => void loadData()}>Sync Menu</Button>
+            <div className="flex flex-wrap items-center gap-2">
+              {(['all', 'available', 'hidden'] as const).map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setVisibilityFilter(tab)}
+                  className={`rounded-full px-3 py-1.5 text-xs font-bold transition ${
+                    visibilityFilter === tab
+                      ? 'bg-primary-500 text-white shadow-sm'
+                      : 'bg-neutral-100 text-neutral-700 hover:bg-neutral-200 dark:bg-neutral-800 dark:text-neutral-300'
+                  }`}
+                >
+                  {tab === 'all' ? `All (${items.length})` : tab === 'available' ? `Shown (${availableCount})` : `Hidden (${outOfStockCount})`}
+                </button>
+              ))}
+              <Button variant="outline" onClick={() => void loadData()}>Sync Menu</Button>
+            </div>
           </div>
         </CardHeader>
         <CardContent>
