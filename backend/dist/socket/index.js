@@ -2,26 +2,11 @@ import { Server as SocketIOServer } from 'socket.io';
 import { setIO } from './socketServer.js';
 import { verifyAccessToken } from '../utils/jwt.js';
 import User from '../models/User.js';
+import { createCorsOriginCallback } from '../utils/cors.js';
 export function attachSocketHandlers(server) {
-    const configuredOrigins = process.env.FRONTEND_URL
-        ? process.env.FRONTEND_URL.split(',').map((origin) => origin.trim()).filter(Boolean)
-        : [];
     const io = new SocketIOServer(server, {
         cors: {
-            origin: (origin, callback) => {
-                if (!origin)
-                    return callback(null, true);
-                if (configuredOrigins.length > 0 && configuredOrigins.includes(origin)) {
-                    return callback(null, true);
-                }
-                if (process.env.NODE_ENV !== 'production' && (origin.startsWith('http://localhost') || origin.startsWith('http://127.0.0.1'))) {
-                    return callback(null, true);
-                }
-                if (process.env.ALLOW_VERCEL_PREVIEWS === 'true' && origin.startsWith('https://') && origin.endsWith('.vercel.app')) {
-                    return callback(null, true);
-                }
-                return callback(new Error('Origin is not allowed'));
-            },
+            origin: createCorsOriginCallback(),
             methods: ['GET', 'POST'],
             credentials: true,
         },

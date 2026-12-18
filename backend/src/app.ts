@@ -27,6 +27,7 @@ import { randomUUID } from 'crypto';
 import { logger as appLogger } from './utils/logger.js';
 import paymentWebhookRouter from './routes/paymentWebhook.js';
 import tenantsRouter from './routes/tenants.js';
+import { createCorsOriginCallback } from './utils/cors.js';
 
 // pino-http is a CommonJS module; use createRequire to import it in ESM runtime
 const require = createRequire(import.meta.url);
@@ -46,38 +47,8 @@ export const app = express();
 app.set('trust proxy', 1);
 app.use(logger);
 app.use(helmet());
-const defaultAllowedOrigins = [
-  'http://localhost:5173',
-  'http://localhost:5174',
-  'http://localhost:5175',
-  'http://localhost:5176',
-  'http://127.0.0.1:5173',
-  'http://127.0.0.1:5174',
-  'http://127.0.0.1:5175',
-  'http://127.0.0.1:5176',
-  'http://localhost:3000',
-];
-const configuredOrigins = process.env.FRONTEND_URL
-  ? process.env.FRONTEND_URL.split(',').map((origin) => origin.trim()).filter(Boolean)
-  : [];
-
-if (process.env.NODE_ENV === 'production' && configuredOrigins.length > 0) {
-  if (configuredOrigins.some((origin) => !origin.startsWith('https://') && !origin.includes('localhost'))) {
-    throw new Error('FRONTEND_URL must contain only HTTPS origins in production');
-  }
-}
-
-const allowedOrigins = configuredOrigins.length > 0 ? configuredOrigins : defaultAllowedOrigins;
-
 app.use(cors({
-  origin: (origin, callback) => {
-    if (!origin) return callback(null, true);
-    if (allowedOrigins.includes(origin)) return callback(null, true);
-    if (process.env.ALLOW_VERCEL_PREVIEWS === 'true' && origin.startsWith('https://') && origin.endsWith('.vercel.app')) {
-      return callback(null, true);
-    }
-    return callback(new Error('Origin is not allowed'));
-  },
+  origin: createCorsOriginCallback(),
   credentials: true,
 }));
 app.use('/api/payments/webhook', express.raw({ type: 'application/json', limit: '1mb' }), paymentWebhookRouter);
