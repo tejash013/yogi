@@ -88,12 +88,13 @@ interface CashierState {
     date: string;
   } | null;
 
-// Actions
+  // Actions
   fetchData: () => Promise<void>;
   fetchSettings: () => Promise<void>;
   toggleShift: () => void;
   setSelectedOrder: (id: string | null) => void;
-  createNewBill: (orderType?: CashierOrder['orderType'], tableNumber?: string, customerName?: string) => void;
+  createNewBill: (orderType?: CashierOrder['orderType'], tableNumber?: string, customerName?: string, tableId?: string) => void;
+  openOrSwitchTableDraft: (tableId: string, tableLabel: string) => void;
   updateBillInfo: (data: { orderType?: CashierOrder['orderType']; tableId?: string; tableNumber?: string; customerName?: string; customerPhone?: string }) => void;
   addBillItem: (item: CashierOrderItem) => void;
   removeBillItem: (itemId: string) => void;
@@ -174,9 +175,16 @@ const normalizeCashierOrder = (order: any): CashierOrder => {
     status: mapStatus(statusValue),
     paymentStatus: (order?.paymentStatus ?? 'pending') as CashierOrder['paymentStatus'],
     items: itemList.map((entry: any, index: number) => ({
-      id: String(entry?._id ?? entry?.id ?? `${orderId}-item-${index}`),
+      id: String(
+        entry?.menuItem?._id ??
+          entry?.menuItem?.id ??
+          (typeof entry?.menuItem === 'string' ? entry.menuItem : undefined) ??
+          entry?._id ??
+          entry?.id ??
+          `${orderId}-item-${index}`
+      ),
       name: entry?.name ?? entry?.menuItem?.title ?? entry?.menuItem?.name ?? 'Menu Item',
-      image: entry?.image ?? '/images/placeholder.jpg',
+      image: entry?.image ?? entry?.menuItem?.image ?? '/images/placeholder.jpg',
       variant: entry?.variant,
       addons: Array.isArray(entry?.addons) ? entry.addons : [],
       quantity: Number(entry?.quantity ?? 1),
@@ -279,9 +287,42 @@ const getDraftBillsFromStorage = (): CashierOrder[] => {
   }
 };
 
+const isLocalOrderId = (id: string) => id.startsWith('pos-') || id.startsWith('draft-');
+const isValidObjectId = (value?: string) => Boolean(value && /^[a-fA-F0-9]{24}$/.test(value));
+
+const buildOrderNotes = (bill: CashierOrder) =>
+  [
+    bill.customer.name ? `Customer: ${bill.customer.name}` : '',
+    bill.customer.phone ? `Phone: ${bill.customer.phone}` : '',
+    bill.tableNumber ? `Table ${bill.tableNumber}` : '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
+
+const shouldPreserveAsDraft = (bill: CashierOrder | null | undefined): bill is CashierOrder =>
+  Boolean(bill && bill.paymentStatus !== 'paid' && (bill.items.length > 0 || Boolean(bill.tableNumber) || Boolean(bill.tableId)));
+
+const upsertDraftList = (drafts: CashierOrder[], bill: CashierOrder, previousId?: string): CashierOrder[] => {
+  const matchIdx = drafts.findIndex((d) => d.id === bill.id || (previousId ? d.id === previousId : false));
+  if (matchIdx >= 0) {
+    const next = [...drafts];
+    next[matchIdx] = bill;
+    return next;
+  }
+  return [bill, ...drafts];
+};
+
+const syncDraftIfPresent = (drafts: CashierOrder[], bill: CashierOrder, previousId?: string): CashierOrder[] => {
+  const hasMatch = drafts.some((d) => d.id === bill.id || (previousId ? d.id === previousId : false));
+  if (!hasMatch) return drafts;
+  const next = upsertDraftList(drafts, bill, previousId);
+  saveDraftBillsToStorage(next);
+  return next;
+};
+
 const autoSyncOrderToDatabase = async (bill: CashierOrder) => {
-  if (!bill) return;
-  if (!bill.id.startsWith('pos-')) {
+  if (!bill || bill.items.length === 0) return;
+  if (!isLocalOrderId(bill.id)) {
     void syncBillUpdateToBackend(bill);
     return;
   }
@@ -294,16 +335,13 @@ const autoSyncOrderToDatabase = async (bill: CashierOrder) => {
         quantity: i.quantity,
       })),
       orderType: bill.orderType,
+      tableId: bill.tableId || (bill.tableNumber ? String(bill.tableNumber) : undefined),
       paymentStatus: 'pending',
-      notes: [
-        bill.customer.name ? `Customer: ${bill.customer.name}` : '',
-        bill.customer.phone ? `Phone: ${bill.customer.phone}` : '',
-        bill.tableNumber ? `Table ${bill.tableNumber}` : '',
-      ].filter(Boolean).join(' | '),
+      notes: buildOrderNotes(bill),
     });
 
     const created = (res.data?.data ?? res.data) as any;
-    const realId = String(created?._id ?? created?.id);
+    const realId = String(created?._id ?? created?.id ?? '');
     const realOrderNum = created?.orderNumber;
 
     if (realId && realId !== bill.id) {
@@ -319,6 +357,7 @@ const autoSyncOrderToDatabase = async (bill: CashierOrder) => {
         currentBill: s.currentBill?.id === bill.id ? dbBill : s.currentBill,
         selectedOrderId: s.selectedOrderId === bill.id ? realId : s.selectedOrderId,
         orders: s.orders.map((o) => (o.id === bill.id ? dbBill : o)),
+        draftBills: syncDraftIfPresent(s.draftBills, dbBill, bill.id),
       }));
 
       useOrderSyncStore.getState().notifyOrderChange({
@@ -332,17 +371,14 @@ const autoSyncOrderToDatabase = async (bill: CashierOrder) => {
 };
 
 const syncBillUpdateToBackend = async (bill: CashierOrder) => {
-  if (!bill || bill.id.startsWith('pos-')) return;
+  if (!bill || isLocalOrderId(bill.id)) return;
   try {
     await ordersApi.update(bill.id, {
       items: bill.items.map((i) => ({ menuItem: i.id, quantity: i.quantity })),
+      ...(isValidObjectId(bill.tableId) ? { tableId: bill.tableId } : {}),
       orderType: bill.orderType,
       paymentStatus: bill.paymentStatus,
-      notes: [
-        bill.customer.name ? `Customer: ${bill.customer.name}` : '',
-        bill.customer.phone ? `Phone: ${bill.customer.phone}` : '',
-        bill.tableNumber ? `Table ${bill.tableNumber}` : '',
-      ].filter(Boolean).join(' | '),
+      notes: buildOrderNotes(bill),
     });
   } catch {}
 };
@@ -523,13 +559,15 @@ splitPayments: [],
     });
   },
 
-  createNewBill: (orderType = 'dine-in', tableNumber?: string, customerName?: string) => {
-    const newId = `pos-${Date.now()}`;
+  createNewBill: (orderType = 'dine-in', tableNumber?: string, customerName?: string, tableId?: string) => {
+    const newId = uid('pos');
     const orderNumber = `POS-${Math.floor(1000 + Math.random() * 9000)}`;
+    const parsedTable = tableNumber ? Number(String(tableNumber).replace(/\D/g, '')) || undefined : undefined;
     const newBill: CashierOrder = {
       id: newId,
       orderNumber,
-      tableNumber: tableNumber ? Number(tableNumber) || undefined : undefined,
+      tableId: tableId || undefined,
+      tableNumber: parsedTable,
       customer: {
         id: 'walk-in',
         name: customerName?.trim() || 'Walk-in Customer',
@@ -549,10 +587,18 @@ splitPayments: [],
       cashierName: get().restaurantInfo.name || 'Store Cashier',
     };
 
+    const prev = get().currentBill;
+    let nextDrafts = [...get().draftBills];
+    if (shouldPreserveAsDraft(prev)) {
+      nextDrafts = upsertDraftList(nextDrafts, prev);
+    }
+    nextDrafts = upsertDraftList(nextDrafts, newBill);
+    saveDraftBillsToStorage(nextDrafts);
     saveActiveBillToStorage(newBill);
 
     set((s) => ({
       orders: [newBill, ...s.orders.filter((o) => o.id !== newId)],
+      draftBills: nextDrafts,
       selectedOrderId: newId,
       currentBill: newBill,
       discount: null,
@@ -566,43 +612,41 @@ splitPayments: [],
       paymentSuccess: null,
     }));
 
-    ordersApi.create({
-      userId: 'walk-in',
-      items: [],
-      orderType,
-      paymentStatus: 'pending',
-      notes: [
-        customerName?.trim() ? `Customer: ${customerName.trim()}` : '',
-        tableNumber ? `Table ${tableNumber}` : '',
-      ].filter(Boolean).join(' | '),
-    }).then((res) => {
-      const created = (res.data?.data ?? res.data) as any;
-      const realId = String(created?._id ?? created?.id ?? newId);
-      const realOrderNum = created?.orderNumber ?? orderNumber;
+    useToastStore.getState().showToast(
+      parsedTable ? `Opened Table ${parsedTable} (#${orderNumber})` : `Created Bill #${orderNumber}`,
+      'info'
+    );
+  },
 
-      const syncedBill: CashierOrder = {
-        ...newBill,
-        id: realId,
-        orderNumber: realOrderNum,
-      };
+  openOrSwitchTableDraft: (tableId: string, tableLabel: string) => {
+    const parsed = Number.parseInt(String(tableLabel).replace(/\D/g, ''), 10);
+    const parsedNum = Number.isFinite(parsed) && parsed > 0 && parsed < 1000 ? parsed : undefined;
 
-      saveActiveBillToStorage(syncedBill);
+    const current = get().currentBill;
+    const allCandidates = [
+      ...(shouldPreserveAsDraft(current) ? [current] : []),
+      ...get().draftBills,
+    ];
 
-      useCashierStore.setState((s) => ({
-        currentBill: s.currentBill?.id === newId ? syncedBill : s.currentBill,
-        selectedOrderId: s.selectedOrderId === newId ? realId : s.selectedOrderId,
-        orders: s.orders.map((o) => (o.id === newId ? syncedBill : o)),
-      }));
+    const existing = allCandidates.find(
+      (b) =>
+        b.paymentStatus !== 'paid' &&
+        ((tableId && b.tableId === tableId) || (parsedNum !== undefined && b.tableNumber === parsedNum))
+    );
 
-      useOrderSyncStore.getState().notifyOrderChange({
-        type: 'create',
-        orderId: realId,
-        status: 'new',
-        at: new Date().toISOString(),
-      });
-    }).catch(() => {});
+    if (existing) {
+      if (current?.id === existing.id) {
+        useToastStore.getState().showToast(`Table ${parsedNum ?? tableLabel} is already open`, 'info');
+        return;
+      }
+      const ensuredDrafts = upsertDraftList(get().draftBills, existing);
+      saveDraftBillsToStorage(ensuredDrafts);
+      set({ draftBills: ensuredDrafts });
+      get().loadDraftBill(existing.id);
+      return;
+    }
 
-    useToastStore.getState().showToast(`Created Bill #${orderNumber}`, 'info');
+    get().createNewBill('dine-in', parsedNum ? String(parsedNum) : tableLabel, undefined, tableId);
   },
 
   updateBillInfo: (data) => {
@@ -628,6 +672,7 @@ splitPayments: [],
     set((s) => ({
       currentBill: updatedBill,
       orders: s.orders.map((o) => (o.id === bill.id ? updatedBill : o)),
+      draftBills: syncDraftIfPresent(s.draftBills, updatedBill),
     }));
 
     void syncBillUpdateToBackend(updatedBill);
@@ -635,8 +680,20 @@ splitPayments: [],
 
   setSelectedOrder: (id) => {
     const order = id ? get().orders.find((o) => o.id === id) ?? null : null;
+    const prev = get().currentBill;
+    let nextDrafts = [...get().draftBills];
+
+    if (shouldPreserveAsDraft(prev) && prev.id !== id) {
+      nextDrafts = upsertDraftList(nextDrafts, prev);
+    }
+    if (order && order.paymentStatus !== 'paid') {
+      nextDrafts = upsertDraftList(nextDrafts, order);
+    }
+
+    saveDraftBillsToStorage(nextDrafts);
     saveActiveBillToStorage(order);
     set({
+      draftBills: nextDrafts,
       selectedOrderId: id,
       currentBill: order,
       discount: null,
@@ -654,7 +711,6 @@ splitPayments: [],
   addBillItem: (item) => {
     let bill = get().currentBill;
     if (!bill) {
-      // Auto-create bill if not present
       get().createNewBill();
       bill = get().currentBill;
     }
@@ -681,10 +737,13 @@ splitPayments: [],
       total: subtotal,
     };
 
+    const nextDrafts = upsertDraftList(get().draftBills, updatedBill);
+    saveDraftBillsToStorage(nextDrafts);
     saveActiveBillToStorage(updatedBill);
 
     set((s) => ({
       currentBill: updatedBill,
+      draftBills: nextDrafts,
       orders: s.orders.some((o) => o.id === bill!.id)
         ? s.orders.map((o) => (o.id === bill!.id ? updatedBill : o))
         : [updatedBill, ...s.orders],
@@ -709,6 +768,7 @@ splitPayments: [],
     set((s) => ({
       currentBill: updatedBill,
       orders: s.orders.map((o) => (o.id === bill.id ? updatedBill : o)),
+      draftBills: syncDraftIfPresent(s.draftBills, updatedBill),
     }));
     void syncBillUpdateToBackend(updatedBill);
   },
@@ -736,6 +796,7 @@ splitPayments: [],
     set((s) => ({
       currentBill: updatedBill,
       orders: s.orders.map((o) => (o.id === bill.id ? updatedBill : o)),
+      draftBills: syncDraftIfPresent(s.draftBills, updatedBill),
     }));
     void syncBillUpdateToBackend(updatedBill);
   },
@@ -755,6 +816,7 @@ splitPayments: [],
     set((s) => ({
       currentBill: updatedBill,
       orders: s.orders.map((o) => (o.id === bill.id ? updatedBill : o)),
+      draftBills: syncDraftIfPresent(s.draftBills, updatedBill),
     }));
     void syncBillUpdateToBackend(updatedBill);
   },
@@ -971,7 +1033,7 @@ splitPayments: [],
     };
 
     // Async backend persistence for invoice and payment status
-    if (bill.id.startsWith('pos-')) {
+    if (isLocalOrderId(bill.id)) {
       ordersApi.create({
         userId: 'walk-in',
         items: bill.items.map((i) => ({
@@ -979,12 +1041,9 @@ splitPayments: [],
           quantity: i.quantity,
         })),
         orderType: bill.orderType,
+        tableId: bill.tableId || (bill.tableNumber ? String(bill.tableNumber) : undefined),
         paymentStatus: 'paid',
-        notes: [
-          bill.customer.name ? `Customer: ${bill.customer.name}` : '',
-          bill.customer.phone ? `Phone: ${bill.customer.phone}` : '',
-          bill.tableNumber ? `Table ${bill.tableNumber}` : '',
-        ].filter(Boolean).join(' | '),
+        notes: buildOrderNotes(bill),
       }).then((res) => {
         const created = (res.data?.data ?? res.data) as any;
         const realId = created?._id ?? created?.id;
@@ -1021,10 +1080,15 @@ splitPayments: [],
       ordersApi.updateStatus(bill.id, 'completed').catch(() => {});
     }
 
+    const remainingDrafts = get().draftBills.filter((d) => d.id !== bill.id);
+    saveDraftBillsToStorage(remainingDrafts);
     saveActiveBillToStorage(null);
 
     set((s) => ({
       payments: [payment, ...s.payments],
+      draftBills: remainingDrafts,
+      currentBill: null,
+      selectedOrderId: null,
       orders: s.orders.map((o) =>
         o.id === bill.id ? { ...o, paymentStatus: 'paid', status: 'completed' } : o
       ),
@@ -1054,6 +1118,34 @@ splitPayments: [],
     }
 
     try {
+      if (!isLocalOrderId(bill.id)) {
+        await ordersApi.update(bill.id, {
+          items: bill.items.map((i) => ({ menuItem: i.id, quantity: i.quantity })),
+          ...(isValidObjectId(bill.tableId) ? { tableId: bill.tableId } : {}),
+          orderType: bill.orderType,
+          paymentStatus: bill.paymentStatus,
+          notes: buildOrderNotes(bill),
+        });
+
+        const nextDrafts = upsertDraftList(get().draftBills, bill);
+        saveDraftBillsToStorage(nextDrafts);
+        saveActiveBillToStorage(bill);
+        set((s) => ({
+          draftBills: nextDrafts,
+          orders: s.orders.map((o) => (o.id === bill.id ? bill : o)),
+        }));
+
+        useOrderSyncStore.getState().notifyOrderChange({
+          type: 'update',
+          orderId: bill.id,
+          status: bill.status,
+          at: new Date().toISOString(),
+        });
+
+        useToastStore.getState().showToast(`Updated Kitchen Order #${bill.orderNumber} with new items!`, 'success');
+        return { ok: true };
+      }
+
       const response = await ordersApi.create({
         userId: 'walk-in',
         items: bill.items.map((i) => ({
@@ -1061,13 +1153,9 @@ splitPayments: [],
           quantity: i.quantity,
         })),
         orderType: bill.orderType,
-        tableId: bill.tableId,
+        tableId: bill.tableId || (bill.tableNumber ? String(bill.tableNumber) : undefined),
         paymentStatus: 'pending',
-        notes: [
-          bill.customer.name ? `Customer: ${bill.customer.name}` : '',
-          bill.customer.phone ? `Phone: ${bill.customer.phone}` : '',
-          bill.tableNumber ? `Table ${bill.tableNumber}` : '',
-        ].filter(Boolean).join(' | '),
+        notes: buildOrderNotes(bill),
       });
 
       const created = (response.data?.data ?? response.data) as any;
@@ -1081,10 +1169,17 @@ splitPayments: [],
         status: 'new',
       };
 
+      const nextDrafts = upsertDraftList(get().draftBills, updatedBill, bill.id);
+      saveDraftBillsToStorage(nextDrafts);
+      saveActiveBillToStorage(updatedBill);
+
       set((s) => ({
         currentBill: updatedBill,
         selectedOrderId: realId,
-        orders: s.orders.map((o) => (o.id === bill.id ? updatedBill : o)),
+        draftBills: nextDrafts,
+        orders: s.orders.some((o) => o.id === bill.id)
+          ? s.orders.map((o) => (o.id === bill.id ? updatedBill : o))
+          : [updatedBill, ...s.orders],
       }));
 
       useOrderSyncStore.getState().notifyOrderChange({
@@ -1184,8 +1279,12 @@ splitPayments: [],
   },
 
   clearCurrentBill: () => {
+    const prev = get().currentBill;
+    const nextDrafts = prev ? get().draftBills.filter((d) => d.id !== prev.id) : get().draftBills;
+    saveDraftBillsToStorage(nextDrafts);
     saveActiveBillToStorage(null);
     set({
+      draftBills: nextDrafts,
       currentBill: null,
       selectedOrderId: null,
       discount: null,
@@ -1210,21 +1309,12 @@ splitPayments: [],
 
   saveCurrentAsDraft: () => {
     const current = get().currentBill;
-    if (!current || current.items.length === 0) {
-      useToastStore.getState().showToast('Cannot save empty bill as draft', 'error');
+    if (!current || (current.items.length === 0 && !current.tableNumber && !current.tableId)) {
+      useToastStore.getState().showToast('Add items or assign a table before saving draft', 'error');
       return { ok: false, error: 'Empty bill' };
     }
 
-    const draftId = `draft-${Date.now()}`;
-    const draftNumber = `DRAFT-${Math.floor(100 + Math.random() * 900)}`;
-    const draftBill: CashierOrder = {
-      ...current,
-      id: draftId,
-      orderNumber: draftNumber,
-      createdAt: new Date().toISOString(),
-    };
-
-    const nextDrafts = [draftBill, ...get().draftBills];
+    const nextDrafts = upsertDraftList(get().draftBills, current);
     saveDraftBillsToStorage(nextDrafts);
     saveActiveBillToStorage(null);
 
@@ -1243,7 +1333,8 @@ splitPayments: [],
       paymentSuccess: null,
     });
 
-    useToastStore.getState().showToast(`Bill saved as draft (${draftNumber})`, 'success');
+    const label = current.tableNumber ? `Table ${current.tableNumber}` : current.orderNumber;
+    useToastStore.getState().showToast(`Saved ${label} to Running Drafts`, 'success');
     return { ok: true };
   },
 
@@ -1252,7 +1343,12 @@ splitPayments: [],
     const target = drafts.find((d) => d.id === draftId);
     if (!target) return;
 
-    const nextDrafts = drafts.filter((d) => d.id !== draftId);
+    const current = get().currentBill;
+    let nextDrafts = [...drafts];
+    if (shouldPreserveAsDraft(current) && current.id !== draftId) {
+      nextDrafts = upsertDraftList(nextDrafts, current);
+    }
+
     saveDraftBillsToStorage(nextDrafts);
     saveActiveBillToStorage(target);
 
@@ -1260,18 +1356,38 @@ splitPayments: [],
       draftBills: nextDrafts,
       currentBill: target,
       selectedOrderId: target.id,
+      discount: null,
+      couponCodeInput: '',
+      percentageDiscount: '',
+      fixedDiscount: '',
+      additionalCharges: target.additionalCharges ?? 0,
       paymentMethod: 'cash',
       cashReceived: '',
+      splitPayments: [],
+      paymentSuccess: null,
     });
 
-    useToastStore.getState().showToast(`Restored draft bill (${target.orderNumber})`, 'info');
+    const label = target.tableNumber ? `Table ${target.tableNumber}` : target.orderNumber;
+    useToastStore.getState().showToast(`Switched to ${label}`, 'info');
   },
 
   deleteDraftBill: (draftId: string) => {
+    const current = get().currentBill;
     const nextDrafts = get().draftBills.filter((d) => d.id !== draftId);
     saveDraftBillsToStorage(nextDrafts);
-    set({ draftBills: nextDrafts });
-    useToastStore.getState().showToast('Draft bill deleted', 'info');
+
+    if (current?.id === draftId) {
+      const fallback = nextDrafts[0] ?? null;
+      saveActiveBillToStorage(fallback);
+      set({
+        draftBills: nextDrafts,
+        currentBill: fallback,
+        selectedOrderId: fallback?.id ?? null,
+      });
+    } else {
+      set({ draftBills: nextDrafts });
+    }
+    useToastStore.getState().showToast('Draft bill closed', 'info');
   },
 }));
 
@@ -1283,7 +1399,7 @@ export const refreshActiveOrdersOnly = async () => {
 
     useCashierStore.setState((prev) => {
       let merged = [...fetchedOrders];
-      if (prev.currentBill && prev.currentBill.id.startsWith('pos-')) {
+      if (prev.currentBill && isLocalOrderId(prev.currentBill.id)) {
         if (!merged.some((o) => o.id === prev.currentBill!.id)) {
           merged = [prev.currentBill, ...merged];
         }

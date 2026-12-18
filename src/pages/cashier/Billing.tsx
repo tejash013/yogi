@@ -10,6 +10,7 @@ import {
   SplitPayment,
 } from '@/components/cashier';
 import { useCashierStore } from '@/store';
+import { useTenantStore } from '@/store/tenantStore';
 import { menuApi, categoriesApi, tablesApi } from '@/api';
 import type { MenuItem } from '@/types';
 import {
@@ -57,6 +58,11 @@ export default function Billing() {
   const saveCurrentAsDraft = useCashierStore((s) => s.saveCurrentAsDraft);
   const loadDraftBill = useCashierStore((s) => s.loadDraftBill);
   const deleteDraftBill = useCashierStore((s) => s.deleteDraftBill);
+  const openOrSwitchTableDraft = useCashierStore((s) => s.openOrSwitchTableDraft);
+  const discount = useCashierStore((s) => s.discount);
+  const additionalCharges = useCashierStore((s) => s.additionalCharges);
+  const branchId = useTenantStore((s) => s.branchId);
+  const restaurantId = useTenantStore((s) => s.restaurantId);
 
   const [activeTab, setActiveTab] = useState<'menu' | 'orders'>('menu');
   const [showSplit, setShowSplit] = useState(false);
@@ -80,8 +86,8 @@ export default function Billing() {
 
   useEffect(() => {
     Promise.all([
-      menuApi.getAllItems().catch(() => []),
-      categoriesApi.getAllItems().catch(() => []),
+      menuApi.getAllItems({ branchId, restaurantId }).catch(() => []),
+      categoriesApi.getAllItems({ branchId, restaurantId } as any).catch(() => []),
     ]).then(([items, cRes]) => {
       const cats = (Array.isArray(cRes) ? cRes : []).map((category: any, index: number) => ({
         id: String(category?._id ?? category?.id ?? `category-${index}`),
@@ -113,7 +119,7 @@ export default function Billing() {
       );
       setCategories(cats);
     });
-  }, []);
+  }, [branchId, restaurantId]);
 
   useEffect(() => {
     tablesApi.getAll()
@@ -125,10 +131,11 @@ export default function Billing() {
         })));
       })
       .catch(() => setTables([]));
-  }, []);
+  }, [branchId, restaurantId]);
 
   const handleSelectOrder = (id: string) => {
     setSelectedOrder(id);
+    setActiveTab('menu');
     setShowSplit(false);
     setShowInvoice(false);
   };
@@ -222,37 +229,189 @@ export default function Billing() {
     category.name.toLowerCase().includes(categorySearch.trim().toLowerCase())
   );
 
+  void discount;
+  void additionalCharges;
   const totals = useCashierStore.getState().calculateTotals();
+
+  const runningTabs =
+    currentBill && !draftBills.some((d) => d.id === currentBill.id) && currentBill.paymentStatus !== 'paid'
+      ? [currentBill, ...draftBills]
+      : draftBills;
+
+  const isLocalBill = (id: string) => id.startsWith('pos-') || id.startsWith('draft-');
+
+  const getTabLabel = (bill: typeof currentBill) => {
+    if (!bill) return '';
+    if (bill.tableNumber) return `Table ${bill.tableNumber}`;
+    if (bill.customer?.name && bill.customer.name !== 'Walk-in Customer' && bill.customer.name !== 'Guest Customer') {
+      return bill.customer.name;
+    }
+    return bill.orderType === 'takeaway' ? `Takeaway · ${bill.orderNumber}` : bill.orderNumber;
+  };
 
   return (
     <div className="space-y-4">
       {/* Top Page Header & Main Controls */}
       <PageHeader
         title="POS Terminal Billing"
-        description="Touchscreen Billing & Instant Order Checkout"
+        description="Manage multiple running table bills, add items anytime, and settle individually"
         actions={
           <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
             <TenantSelector variant="pill" />
             <Button variant="primary" onClick={handleNewBill} className="shadow-md font-bold">
               <FiPlus className="mr-1.5 h-4 w-4" /> + New POS Bill
             </Button>
-            {draftBills.length > 0 && (
+            {runningTabs.length > 0 && (
               <Button
                 variant="outline"
                 onClick={() => setShowDraftsModal(true)}
                 className="border-amber-300 bg-amber-50 text-amber-900 font-bold hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200 shadow-sm"
               >
-                📑 Draft Bills ({draftBills.length})
+                📑 Drafts ({runningTabs.length})
               </Button>
             )}
             {currentBill && (
               <Button variant="outline" onClick={() => clearCurrentBill()} className="text-red-500 border-red-200 hover:bg-red-50 dark:border-red-800 dark:hover:bg-red-950/30">
-                <FiTrash2 className="mr-1.5 h-3.5 w-3.5" /> Clear Bill
+                <FiTrash2 className="mr-1.5 h-3.5 w-3.5" /> Discard Bill
               </Button>
             )}
           </div>
         }
       />
+
+      {/* Multi-Table / Running Draft Tabs Workspace */}
+      <Card padding="sm" className="border-amber-200/80 bg-gradient-to-r from-amber-50/70 via-white to-white dark:border-amber-900/50 dark:from-amber-950/20 dark:via-neutral-900 dark:to-neutral-900">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-black uppercase tracking-wider text-amber-800 dark:text-amber-300">
+              📑 Running Bills ({runningTabs.length})
+            </span>
+
+            {tables.length > 0 && (
+              <select
+                value=""
+                onChange={(e) => {
+                  const selected = tables.find((t) => t.id === e.target.value);
+                  if (selected) {
+                    openOrSwitchTableDraft(selected.id, selected.label);
+                    setActiveTab('menu');
+                  }
+                }}
+                className="rounded-xl border border-amber-300 bg-white px-2.5 py-1 text-xs font-bold text-neutral-800 shadow-xs focus:border-primary-500 focus:outline-none dark:border-amber-800 dark:bg-neutral-800 dark:text-neutral-100"
+              >
+                <option value="">+ Open / Switch Table...</option>
+                {tables.map((table) => {
+                  const parsedNum = Number.parseInt(table.label.replace(/\D/g, ''), 10);
+                  const isOpen = runningTabs.some(
+                    (b) => b.tableId === table.id || (Number.isFinite(parsedNum) && b.tableNumber === parsedNum)
+                  );
+                  return (
+                    <option key={table.id} value={table.id}>
+                      {isOpen ? `● ${table.label} (Running)` : `+ ${table.label}`}
+                    </option>
+                  );
+                })}
+              </select>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                createNewBill('takeaway');
+                setActiveTab('menu');
+              }}
+              className="rounded-xl border border-neutral-200 bg-white px-2.5 py-1 text-xs font-bold text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
+            >
+              + Takeaway Tab
+            </button>
+          </div>
+
+          <span className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+            Tap any running bill to switch & add more items without creating a duplicate bill
+          </span>
+        </div>
+
+        <div className="mt-2.5 flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+          {runningTabs.length === 0 ? (
+            <p className="py-1 text-xs text-neutral-500 dark:text-neutral-400">
+              No active table tabs yet. Select a table above or tap any dish to start a running bill.
+            </p>
+          ) : (
+            runningTabs.map((draft) => {
+              const isActive = currentBill?.id === draft.id;
+              const itemCount = draft.items.reduce((sum, i) => sum + i.quantity, 0);
+              const draftTotal = draft.items.reduce((sum, i) => sum + i.totalPrice, 0);
+              const syncedToDb = !isLocalBill(draft.id);
+              const typeIcon = draft.orderType === 'takeaway' ? '🛍️' : draft.orderType === 'delivery' ? '🚚' : '🍽️';
+
+              return (
+                <div
+                  key={draft.id}
+                  onClick={() => {
+                    loadDraftBill(draft.id);
+                    setActiveTab('menu');
+                  }}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      loadDraftBill(draft.id);
+                      setActiveTab('menu');
+                    }
+                  }}
+                  className={`group flex shrink-0 cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition-all ${
+                    isActive
+                      ? 'border-primary-500 bg-primary-500 text-white shadow-md ring-2 ring-primary-500/30'
+                      : 'border-neutral-200 bg-white text-neutral-800 hover:border-primary-400 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100'
+                  }`}
+                >
+                  <span className="text-sm">{typeIcon}</span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-black whitespace-nowrap">{getTabLabel(draft)}</span>
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[9px] font-extrabold uppercase ${
+                          isActive
+                            ? 'bg-white/20 text-white'
+                            : syncedToDb
+                            ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                            : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                        }`}
+                      >
+                        {syncedToDb ? 'Kitchen' : 'Draft'}
+                      </span>
+                    </div>
+                    <p
+                      className={`text-[11px] font-semibold ${
+                        isActive ? 'text-white/90' : 'text-neutral-500 dark:text-neutral-400'
+                      }`}
+                    >
+                      {itemCount} {itemCount === 1 ? 'item' : 'items'} · ₹{draftTotal.toFixed(0)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      deleteDraftBill(draft.id);
+                    }}
+                    className={`ml-1 rounded-md p-1 text-xs transition ${
+                      isActive
+                        ? 'text-white/80 hover:bg-white/20 hover:text-white'
+                        : 'text-neutral-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40'
+                    }`}
+                    title="Close draft bill"
+                    aria-label={`Close ${getTabLabel(draft)}`}
+                  >
+                    ✕
+                  </button>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </Card>
 
       {/* Main View Switcher & Top Header Category Navigation Bar */}
       <div className="space-y-3">
@@ -465,21 +624,26 @@ export default function Billing() {
               {/* Cart Items Header Panel */}
               <Card padding="md" className="space-y-3 shadow-soft">
                 <div className="flex items-center justify-between border-b border-neutral-100 pb-3 dark:border-neutral-800">
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-lg font-black text-neutral-900 dark:text-white">Cart</h3>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-lg font-black text-neutral-900 dark:text-white">
+                      {currentBill.tableNumber ? `Table ${currentBill.tableNumber}` : 'Active Bill'}
+                    </h3>
                     <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-extrabold text-red-600 dark:bg-red-950/50 dark:text-red-300">
                       {currentBill.items.reduce((s, i) => s + i.quantity, 0)} items
+                    </span>
+                    <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] font-bold text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+                      #{currentBill.orderNumber}
                     </span>
                   </div>
 
                   <div className="flex items-center gap-2">
-                    {currentBill.items.length > 0 && (
+                    {(currentBill.items.length > 0 || Boolean(currentBill.tableNumber)) && (
                       <button
                         type="button"
                         onClick={() => saveCurrentAsDraft()}
                         className="rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-900 shadow-sm transition hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-200"
                       >
-                        💾 Save as Draft
+                        💾 Hold Draft
                       </button>
                     )}
                     <div className="relative">
@@ -702,18 +866,18 @@ export default function Billing() {
 
                 {/* Submit Order Action Buttons */}
                 <div className="space-y-2 pt-2">
-                  {currentBill.id.startsWith('pos-') && (
-                    <Button
-                      fullWidth
-                      variant="outline"
-                      size="md"
-                      onClick={() => void sendOrderToKitchen()}
-                      disabled={currentBill.items.length === 0}
-                      className="border-primary-500 text-primary-600 hover:bg-primary-50 dark:hover:bg-primary-950/30 font-bold"
-                    >
-                      🔥 Send to Kitchen (Save Order in DB)
-                    </Button>
-                  )}
+                  <Button
+                    fullWidth
+                    variant="outline"
+                    size="md"
+                    onClick={() => void sendOrderToKitchen()}
+                    disabled={currentBill.items.length === 0}
+                    className="border-primary-500 text-primary-600 hover:bg-primary-50 dark:hover:bg-primary-950/30 font-bold"
+                  >
+                    {isLocalBill(currentBill.id)
+                      ? '🔥 Send to Kitchen (Save Order in DB)'
+                      : '🔥 Update Kitchen Order (Save Added Items)'}
+                  </Button>
                   <Button
                     fullWidth
                     size="lg"
@@ -765,9 +929,9 @@ export default function Billing() {
           <div className="w-full max-w-lg rounded-2xl border border-neutral-200 bg-white p-6 shadow-xl dark:border-neutral-800 dark:bg-neutral-900">
             <div className="flex items-center justify-between border-b border-neutral-100 pb-3 dark:border-neutral-800">
               <h3 className="text-lg font-black text-neutral-900 dark:text-white flex items-center gap-2">
-                <span>📑 Saved Draft Bills</span>
+                <span>📑 Running Draft Bills</span>
                 <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
-                  {draftBills.length}
+                  {runningTabs.length}
                 </span>
               </h3>
               <button
@@ -780,13 +944,19 @@ export default function Billing() {
             </div>
 
             <div className="mt-4 max-h-96 overflow-y-auto space-y-3 pr-1">
-              {draftBills.length === 0 ? (
+              {runningTabs.length === 0 ? (
                 <p className="py-8 text-center text-xs text-neutral-500">No saved draft bills found.</p>
               ) : (
-                draftBills.map((draft) => (
+                runningTabs.map((draft) => {
+                  const isActive = currentBill?.id === draft.id;
+                  return (
                   <div
                     key={draft.id}
-                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-neutral-50/60 p-3 dark:border-neutral-800 dark:bg-neutral-850"
+                    className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border p-3 ${
+                      isActive
+                        ? 'border-primary-500 bg-primary-50/40 dark:bg-primary-950/20'
+                        : 'border-neutral-200 bg-neutral-50/60 dark:border-neutral-800 dark:bg-neutral-850'
+                    }`}
                   >
                     <div>
                       <div className="flex items-center gap-2">
@@ -796,7 +966,12 @@ export default function Billing() {
                             Table {draft.tableNumber}
                           </span>
                         )}
-                        {draft.customer.name && draft.customer.name !== 'Guest Customer' && (
+                        {isActive && (
+                          <span className="rounded-md bg-primary-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                            Active
+                          </span>
+                        )}
+                        {draft.customer.name && draft.customer.name !== 'Guest Customer' && draft.customer.name !== 'Walk-in Customer' && (
                           <span className="text-xs text-neutral-500 font-semibold">{draft.customer.name}</span>
                         )}
                       </div>
@@ -808,14 +983,14 @@ export default function Billing() {
                     <div className="flex items-center gap-2">
                       <Button
                         size="sm"
-                        variant="primary"
+                        variant={isActive ? 'outline' : 'primary'}
                         onClick={() => {
                           loadDraftBill(draft.id);
                           setShowDraftsModal(false);
                         }}
                         className="font-bold text-xs"
                       >
-                        Load Draft
+                        {isActive ? 'Editing' : 'Open & Add Items'}
                       </Button>
                       <button
                         type="button"
@@ -827,7 +1002,8 @@ export default function Billing() {
                       </button>
                     </div>
                   </div>
-                ))
+                  );
+                })
               )}
             </div>
 
