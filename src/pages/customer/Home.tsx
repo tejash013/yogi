@@ -4,6 +4,7 @@ import { FoodCard, CategoryCard } from '@/components/customer';
 import { ROUTES } from '@/constants';
 import { categoriesApi, menuApi } from '@/api';
 import { useOrderSyncStore } from '@/store/orderSyncStore';
+import { useTenantStore } from '@/store/tenantStore';
 import type { MenuItem, Category } from '@/types';
 
 const normalizeMenuItem = (item: any): MenuItem => ({
@@ -57,13 +58,21 @@ export default function CustomerHome() {
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const syncVersion = useOrderSyncStore((state) => state.version);
+  const { restaurantId, branchId, currentRestaurant, currentBranch } = useTenantStore();
+  const isOutletPaused = currentRestaurant?.isActive === false || currentBranch?.isActive === false;
 
   useEffect(() => {
     const loadData = async () => {
+      if (isOutletPaused) {
+        setMenuItems([]);
+        setCategories([]);
+        return;
+      }
+
       try {
         const [menuRes, categoriesRes] = await Promise.all([
-          menuApi.getAllItems().catch(() => []),
-          categoriesApi.getAll().catch(() => ({ data: { data: [] } })),
+          menuApi.getAllItems({ restaurantId, branchId }).catch(() => []),
+          categoriesApi.getAll({ restaurantId, branchId } as any).catch(() => ({ data: { data: [] } })),
         ]);
 
         const rawMenu = Array.isArray(menuRes) ? menuRes : [];
@@ -78,7 +87,7 @@ export default function CustomerHome() {
     };
 
     void loadData();
-  }, [syncVersion]);
+  }, [syncVersion, restaurantId, branchId, isOutletPaused]);
 
   const popularItems = useMemo(() => menuItems.filter((item) => item.isPopular), [menuItems]);
   const recommendedItems = useMemo(() => menuItems.filter((item) => item.isRecommended), [menuItems]);
